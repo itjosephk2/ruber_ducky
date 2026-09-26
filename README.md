@@ -17,6 +17,8 @@ Built as a learning and portfolio project.
 backend/    FastAPI app, database, persona prompts
 frontend/   Next.js chat UI
 docs/       plans and design notes
+context.md  the long-term blueprint for the full platform (project.pdf is the same, as a PDF)
+c/          C exercises from learning systems programming (txt/ holds plain-text copies)
 ```
 
 ## Running locally
