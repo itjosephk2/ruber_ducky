@@ -45,6 +45,8 @@ async def stream_chat(
         messages=messages,
         stream=True,
         mock_response=mock_response,
+        # None (unset) means "not sent", so models that don't support it are unaffected.
+        reasoning_effort=get_settings().reasoning_effort,
     )
     # acompletion is typed to return a full response or a stream; with stream=True it's
     # always a stream. This tells the type checker so, and fails loudly if that ever changes.
@@ -64,10 +66,13 @@ async def complete(
     *,
     max_tokens: int,
     timeout: float,
+    json_mode: bool = False,
     mock_response: str | None = None,
 ) -> str:
     """One short, non-streamed reply, for internal jobs like routing.
 
+    `json_mode` asks the provider to return valid JSON only (supported by OpenAI, Gemini,
+    Ollama and others; LiteLLM adapts it per provider).
     Raises LiteLLM exceptions (including timeouts) like stream_chat does.
     """
     response = await litellm.acompletion(
@@ -75,7 +80,10 @@ async def complete(
         messages=messages,
         max_tokens=max_tokens,
         timeout=timeout,
+        response_format={"type": "json_object"} if json_mode else None,
         mock_response=mock_response,
+        # None (unset) means "not sent", so models that don't support it are unaffected.
+        reasoning_effort=get_settings().reasoning_effort,
     )
     assert isinstance(response, ModelResponse)  # stream=False: always a full response
     return response.choices[0].message.content or ""

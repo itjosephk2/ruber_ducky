@@ -65,7 +65,9 @@ async def choose_route(history: list[Message]) -> Route:
                 _router_prompt(history, last_persona),
                 settings.router_model,
                 max_tokens=100,
-                timeout=10,
+                # Generous for local models, which may need a few seconds to load.
+                timeout=20,
+                json_mode=True,
             )
             personas, reason = parse_router_output(raw)
             return Route(personas, RoutedBy.MODEL, reason)

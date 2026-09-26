@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
     # Small, cheap model that picks who replies when nothing is @mentioned (see routing.py).
     # Set ROUTER_MODEL= (empty) to switch it off and always use the fallback.
     router_model: str = "anthropic/claude-haiku-4-5"
+    # How much hidden "thinking" reasoning models do before answering: none, low, medium,
+    # high. Unset = the model's default. "none" makes local models answer in seconds.
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
     # Fake every model reply (no API key or cost). Handy for UI work and demos.
     mock_llm: bool = False
     database_url: str = "sqlite+aiosqlite:///./rubber_duck.db"

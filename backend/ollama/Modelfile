@@ -1,0 +1,8 @@
+# Local chat + router model for rubber-duck. Build it once with:
+#   ollama create rubber-duck-qwen -f backend/ollama/Modelfile
+# then set MODEL / ROUTER_MODEL to ollama_chat/rubber-duck-qwen in backend/.env.
+FROM qwen3.5:4b
+
+# Ollama's default context is 4096 tokens, and longer chats are silently cut from the
+# start, persona prompt included. 16K fits long study sessions and still fits in memory.
+PARAMETER num_ctx 16384

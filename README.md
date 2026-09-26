@@ -44,6 +44,20 @@ npm install
 npm run dev
 ```
 
+### Free local models (optional)
+
+To run everything on your own machine with no API key or cost, install [Ollama](https://ollama.com) and build the project's model once:
+
+```bash
+brew install ollama && brew services start ollama
+ollama pull qwen3.5:4b
+ollama create rubber-duck-qwen -f backend/ollama/Modelfile
+```
+
+Then in `backend/.env` set `MODEL` and `ROUTER_MODEL` to `ollama_chat/rubber-duck-qwen`, and `REASONING_EFFORT=none` (otherwise the model "thinks" silently for a minute before answering). One model does both jobs, because two small models don't fit in 16 GB alongside everything else and would keep swapping.
+
+For UI work, `MOCK_LLM=true` fakes every reply instead.
+
 The current milestone and build steps are in [docs/PLAN.md](docs/PLAN.md).
 
 ## Design decisions
