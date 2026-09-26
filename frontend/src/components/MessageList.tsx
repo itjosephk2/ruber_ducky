@@ -3,6 +3,7 @@
 import { personaStyle } from "@/lib/personas";
 import type { Message } from "@/lib/types";
 import { useAppState } from "./AppState";
+import { Markdown } from "./Markdown";
 
 // A reply still arriving: shown like a saved one, with the text so far.
 export interface PendingReply {
@@ -89,9 +90,11 @@ function Reply({
         {note && <span className="text-zinc-400 italic">· {note}</span>}
       </p>
       <div className={`max-w-[90%] rounded-2xl rounded-tl-sm border px-4 py-2.5 ${style.bubble}`}>
-        <p className="whitespace-pre-wrap">
-          {content || (live ? "…" : <span className="text-zinc-400 italic">(no text)</span>)}
-        </p>
+        {content ? (
+          <Markdown>{content}</Markdown>
+        ) : (
+          <p className="text-zinc-400 italic">{live ? "…" : "(no text)"}</p>
+        )}
       </div>
     </li>
   );
