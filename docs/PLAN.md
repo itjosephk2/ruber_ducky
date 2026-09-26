@@ -1,5 +1,7 @@
 # Milestone 1 plan: chat with two personas
 
+**Status: complete** (steps 0–10, September 2026). The README has the overview; this file keeps the decisions and the build steps.
+
 Goal: a chat UI where two personas, Professor and Study Buddy (each a system prompt), take part in the same conversation, with conversations saved in SQLite. `@prof` / `@buddy` choose who replies; otherwise a small router model decides.
 
 ## Folder structure

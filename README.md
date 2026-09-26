@@ -1,41 +1,92 @@
-# rubber-duck
+# 🦆 rubber-duck
 
-A personal LLM study app. Chat with a **Professor** or a **Study Buddy**. Each persona is a system prompt, and conversations are saved locally.
+A study app with two AI tutors in the same conversation: a rigorous **Professor** and a friendly **Study Buddy**. You can tell them apart, pick who answers, and give each its own model. It runs free on a local model by default, or on Gemini, Claude or GPT.
 
-Built as a learning and portfolio project.
+Built as a learning and portfolio project, with the reasoning behind each choice written down.
 
-## Stack
+![A conversation: the Professor (on a local model) explains pointers in C, then the Study Buddy (on Gemini) quizzes the user on it](docs/screenshot.png)
 
-- **Frontend:** Next.js (App Router, TypeScript, Tailwind)
-- **Backend:** FastAPI (Python)
-- **Database:** SQLite
-- **Models:** [LiteLLM](https://github.com/BerriAI/litellm), which uses cloud models now and makes a later switch to local models a one-line config change.
+## Features
 
-## Project layout
+- **Two personas, one chat.** Write `@prof` or `@buddy` to choose who answers, or mention both for two replies in order. With no mention, a small router model picks whoever fits the message and shows why.
+- **The personas see each other.** Each one sees the other's replies, so the Study Buddy can quiz you on what the Professor just explained.
+- **A model per persona.** Pick any model for each persona from the chat: a free local model (Ollama), Gemini (free tier), Claude or GPT (paid). Each reply records which model wrote it, so you can compare them side by side.
+- **Live streaming.** Replies appear as they're written, and a Stop button keeps whatever arrived so far.
+- **Saved locally.** Conversations live in a SQLite file on your machine.
+- **Free by default.** A local model, plus a mock mode that fakes replies for UI work.
 
+## How it works
+
+```mermaid
+flowchart LR
+    UI["Next.js UI<br/>(React, Tailwind)"] -- "POST message<br/>(fetch)" --> API
+    API -- "Server-Sent Events:<br/>route, tokens, saved reply" --> UI
+    subgraph API["FastAPI backend"]
+        R["routing.py<br/>@mention → router model → fallback"]
+        P["prompting.py<br/>the chat as one persona sees it"]
+        L["llm.py<br/>the only code that calls LiteLLM"]
+        R --> P --> L
+    end
+    API <--> DB[("SQLite<br/>via SQLAlchemy + Alembic")]
+    L --> O["Ollama<br/>(local model)"]
+    L --> C["Gemini / Claude / GPT"]
 ```
-backend/    FastAPI app, database, persona prompts
-frontend/   Next.js chat UI
-docs/       plans and design notes
-context.md  the long-term blueprint for the full platform (project.pdf is the same, as a PDF)
-c/          C exercises from learning systems programming (txt/ holds plain-text copies)
-```
+
+What happens when you send a message:
+
+1. The backend saves it and immediately streams it back, so the UI shows it straight away.
+2. **Routing** decides who replies. An `@mention` always wins, because it's exact, instant and free. Otherwise a small model reads the recent chat and answers in JSON (`{"personas": [...], "reason": "..."}`). If that fails, it falls back to whoever spoke last.
+3. For each persona chosen, **prompting** rebuilds the conversation from that persona's point of view. Model APIs only know "user" and "assistant", so the persona's own replies become "assistant". The user's messages and the *other* persona's replies become "user" turns, labelled `[Professor]: …`.
+4. **llm.py** streams the reply from the model chosen for that persona. Each token is forwarded to the browser as an SSE event, and the finished reply is saved with its persona, model and routing reason.
+
+## Design decisions
+
+Full reasoning is in [docs/PLAN.md](docs/PLAN.md#key-design-decisions). The main choices:
+
+| Decision | Why |
+|---|---|
+| **One file talks to model providers** (`llm.py`, via LiteLLM) | Models are listed in [`model_catalog.toml`](backend/app/model_catalog.toml) by short id. Adding a provider means adding a few lines there plus a key; no routes change. |
+| **Personas are Markdown files** | Prompts are edited more than anything else. As files they're easy to change and review, and their header holds routing hints and a default model. |
+| **SSE over a POST request, parsed by hand** | `EventSource` only supports GET. About 60 lines in `stream.ts` show exactly how streaming works, instead of hiding it in a library. |
+| **Save the user message first, the reply at the end** | A failed or stopped reply is saved as `incomplete` rather than lost. On Stop, the connection to the model provider is closed too, so it stops costing tokens. |
+| **Migrations from day one** (Alembic, SQLite batch mode) | The schema changed twice during this milestone (personas moved from conversations onto messages, then models were added) without losing data. |
+| **Router failures fall back, never block** | Routing is a guess. A timeout or malformed answer costs one debatable pick, never a missing reply. |
+| **Tests use a fake model** | 43 tests run offline in under a second, with no keys or cost. They cover routing, prompting, every endpoint, streaming errors, Stop mid-reply, and the migrations with real data. |
+
+### Things I learned the hard way
+
+- **Autogenerated migrations need reading.** Alembic's first draft dropped a column *before* copying its data elsewhere.
+- **"Thinking" models are slow to start.** A local reasoning model sat silent for 85 seconds before its first word. Setting `reasoning_effort="none"` brought that under a second.
+- **Ollama silently truncates long chats.** Its default context window is 4K tokens, and past that it quietly drops the start of the conversation, persona prompt included. [`backend/ollama/Modelfile`](backend/ollama/Modelfile) raises it to 16K.
+- **Two small models don't fit in 16 GB together.** Ollama kept swapping them in and out (about 5 seconds each time), so one local model now does both chatting and routing.
+- **A blank `API_KEY=` still counts as "set".** Blank keys are now treated as missing, so models without a key show as unavailable.
 
 ## Running locally
 
-Requires [uv](https://docs.astral.sh/uv/) and Node.js 20+.
+Requirements:
+- [uv](https://docs.astral.sh/uv/)
+- Node.js 20+
+- for the free local model, [Ollama](https://ollama.com)
 
-**Backend** (http://localhost:8000, API docs at `/docs`):
+**1. Local model** (one-off, about 3.4 GB download):
+
+```bash
+brew install ollama && brew services start ollama
+ollama pull qwen3.5:4b
+ollama create rubber-duck-qwen -f backend/ollama/Modelfile
+```
+
+**2. Backend** (http://localhost:8000, interactive API docs at `/docs`):
 
 ```bash
 cd backend
-cp .env.example .env   # then add your API key
+cp .env.example .env          # works as-is with the local model; add keys for others
 uv sync
-uv run alembic upgrade head   # create or update the SQLite database
+uv run alembic upgrade head   # create or update the database
 uv run uvicorn app.main:app --reload
 ```
 
-**Frontend** (http://localhost:3000):
+**3. Frontend** (http://localhost:3000):
 
 ```bash
 cd frontend
@@ -44,6 +95,17 @@ npm install
 npm run dev
 ```
 
+### Configuration (`backend/.env`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DEFAULT_MODEL` | `local` | Model for a persona that has none chosen, from [`model_catalog.toml`](backend/app/model_catalog.toml) |
+| `ROUTER_MODEL` | `local` | Model that picks who replies; leave empty to always use the fallback |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | blank | A provider's models become selectable once its key is set |
+| `MOCK_LLM` | `false` | `true` fakes every reply, with no model or cost |
+
+The backend reads `.env` when it starts, so restart it after changes.
+
 ### Tests
 
 ```bash
@@ -51,28 +113,34 @@ cd backend
 uv run pytest
 ```
 
-They run offline in under a second: a fake model stands in for the real ones (no keys, no cost, no Ollama needed), and each run uses a throwaway database built by the real migrations.
+## Project layout
 
-### Free local models (optional)
-
-To run everything on your own machine with no API key or cost, install [Ollama](https://ollama.com) and build the project's model once:
-
-```bash
-brew install ollama && brew services start ollama
-ollama pull qwen3.5:4b
-ollama create rubber-duck-qwen -f backend/ollama/Modelfile
+```
+backend/
+  app/
+    routers/            HTTP endpoints (conversations + streaming, personas, models)
+    personas/           the persona prompts, one Markdown file each
+    routing.py          who replies: @mentions, router model, fallback
+    prompting.py        a conversation as one persona sees it
+    llm.py              the only module that calls LiteLLM
+    model_catalog.toml  the models the app can use
+    models.py           database tables; schemas.py: API shapes
+  alembic/              database migrations
+  ollama/Modelfile      the local model's settings
+  tests/
+frontend/src/
+  app/                  pages: home, and /c/[id] for a conversation
+  components/           Sidebar, ChatView, MessageList, MessageInput, ModelPicker
+  lib/                  api.ts (typed fetch), stream.ts (SSE reader), types.ts
+docs/                   PLAN.md (decisions, build steps), screenshot
+context.md              the long-term blueprint (project.pdf is the same, as a PDF)
+c/, txt/                C exercises from learning systems programming
 ```
 
-That's the `local` model, which `backend/.env` uses by default for both chat and routing. One model does both jobs, because two small models don't fit in 16 GB alongside everything else and would keep swapping.
+## What's next
 
-### Choosing models
-
-The models the app can use are listed in [backend/app/model_catalog.toml](backend/app/model_catalog.toml): the free local one, Gemini (free tier), Claude and GPT (paid). A model becomes available once its provider's API key is in `backend/.env`. Each persona's model can be picked in the UI; the defaults come from `DEFAULT_MODEL` or a `model:` line in the persona's file, and each reply records which model wrote it.
-
-For UI work, `MOCK_LLM=true` fakes every reply instead.
-
-The current milestone and build steps are in [docs/PLAN.md](docs/PLAN.md).
-
-## Design decisions
-
-The reasoning behind the main choices is in [docs/PLAN.md](docs/PLAN.md#key-design-decisions).
+This is milestone 1 of a bigger plan in [context.md](context.md). Next up:
+- **Projects** to group chats by topic.
+- **Search over your own notes (RAG)**, with the vector maths in C++.
+- **A code sandbox** that compiles and runs C in the browser.
+- **Rubber Duck mode:** explain your bug out loud, and the duck just says "Quack."
