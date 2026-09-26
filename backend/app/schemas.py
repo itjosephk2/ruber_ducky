@@ -5,11 +5,11 @@ the API. The frontend's lib/types.ts mirrors these.
 """
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from app.models import MessageStatus, Role
-from app.personas import PERSONAS
+from app.models import MessageStatus, Role, RoutedBy
 
 
 class PersonaOut(BaseModel):
@@ -17,18 +17,6 @@ class PersonaOut(BaseModel):
     name: str
     description: str
     # system_prompt is deliberately left out: the UI doesn't need it.
-
-
-class ConversationCreate(BaseModel):
-    persona: str
-
-    @field_validator("persona")
-    @classmethod
-    def persona_must_exist(cls, value: str) -> str:
-        # Validated here, so an unknown persona gets FastAPI's standard 422 error.
-        if value not in PERSONAS:
-            raise ValueError(f"unknown persona; expected one of: {', '.join(sorted(PERSONAS))}")
-        return value
 
 
 class ConversationSummary(BaseModel):
@@ -39,7 +27,6 @@ class ConversationSummary(BaseModel):
 
     id: str
     title: str | None
-    persona: str
     created_at: datetime
     updated_at: datetime
 
@@ -49,9 +36,20 @@ class MessageOut(BaseModel):
 
     id: str
     role: Role
+    persona: str | None  # who wrote it; null for the user's messages
     content: str
     status: MessageStatus
+    routed_by: RoutedBy | None
+    route_reason: str | None
     created_at: datetime
+
+
+class MessageCreate(BaseModel):
+    # "@prof" / "@buddy" in the text choose who replies; see app/routing.py.
+    # Whitespace is trimmed first, so a message of only spaces is rejected (422).
+    content: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)
+    ]
 
 
 class ConversationDetail(ConversationSummary):

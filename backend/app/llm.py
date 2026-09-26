@@ -4,7 +4,8 @@ Routes pass in plain {"role", "content"} dicts and get text back. They never lea
 provider answered, so moving to a local model is a change to the MODEL setting only.
 """
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncGenerator
 from typing import TypedDict
 
 import litellm
@@ -23,17 +24,24 @@ async def stream_chat(
     model: str | None = None,
     *,
     mock_response: str | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str]:
     """Yield the model's reply piece by piece as it arrives.
 
     `model` defaults to the MODEL setting. `mock_response` makes LiteLLM stream that text
-    back without any API call, for tests and offline work.
+    back without any API call, for tests and offline work. With the MOCK_LLM setting on,
+    every call is mocked like that, slowed down to look like a real stream.
 
     Provider errors (bad key, rate limit, network) are raised as LiteLLM exceptions,
     possibly after some text has already been yielded. The caller decides what to do.
     """
+    settings = get_settings()
+    delay = 0.0
+    if mock_response is None and settings.mock_llm:
+        mock_response = _mock_reply(messages)
+        delay = 0.02  # slow enough to watch it stream, and to test the Stop button
+
     response = await litellm.acompletion(
-        model=model or get_settings().model,
+        model=model or settings.model,
         messages=messages,
         stream=True,
         mock_response=mock_response,
@@ -46,3 +54,14 @@ async def stream_chat(
         text = chunk.choices[0].delta.content
         if text:
             yield text
+            if delay:
+                await asyncio.sleep(delay)
+
+
+def _mock_reply(messages: list[ChatMessage]) -> str:
+    last = messages[-1]["content"] if messages else ""
+    snippet = last if len(last) <= 80 else last[:77] + "..."
+    return (
+        "This is a mock reply (MOCK_LLM is on, so no model was called). "
+        f'The last message I was given was: "{snippet}"'
+    )

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
 
     # LiteLLM "provider/model" string. Switching to a local model later is a change here only.
     model: str = "anthropic/claude-sonnet-5"
+    # Fake every model reply (no API key or cost). Handy for UI work and demos.
+    mock_llm: bool = False
     database_url: str = "sqlite+aiosqlite:///./rubber_duck.db"
     # Browser origins allowed to call the API (the Next.js dev server).
     cors_origins: list[str] = ["http://localhost:3000"]

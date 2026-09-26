@@ -5,6 +5,7 @@ A file looks like this (the file name, minus .md, is the persona's id):
     ---
     name: Professor
     description: One line shown in the UI.
+    mentions: professor, prof       (names that summon it with @, e.g. "@prof")
     ---
     The system prompt, as plain text.
 """
@@ -20,11 +21,12 @@ class Persona:
     id: str
     name: str
     description: str
+    mentions: tuple[str, ...]
     system_prompt: str
 
 
 def _parse(path: Path) -> Persona:
-    # A tiny hand-rolled header parser: two "key: value" lines don't justify a YAML dependency.
+    # A tiny hand-rolled header parser: a few "key: value" lines don't justify a YAML dependency.
     text = path.read_text(encoding="utf-8")
     _, header, body = text.split("---\n", 2)
     fields = dict(line.split(":", 1) for line in header.strip().splitlines())
@@ -32,6 +34,7 @@ def _parse(path: Path) -> Persona:
         id=path.stem,
         name=fields["name"].strip(),
         description=fields["description"].strip(),
+        mentions=tuple(m.strip().lower() for m in fields["mentions"].split(",") if m.strip()),
         system_prompt=body.strip(),
     )
 
@@ -39,6 +42,15 @@ def _parse(path: Path) -> Persona:
 # Loaded once at import. Editing a prompt needs a server restart (uvicorn --reload
 # doesn't watch .md files), which is a fair trade for not reading files per request.
 PERSONAS: dict[str, Persona] = {p.stem: _parse(p) for p in sorted(PERSONA_DIR.glob("*.md"))}
+
+
+# "@prof" -> "professor". Built once; a name claimed by two personas is a startup error.
+MENTIONS: dict[str, str] = {}
+for _persona in PERSONAS.values():
+    for _name in _persona.mentions:
+        if _name in MENTIONS:
+            raise ValueError(f"mention @{_name} is claimed by {MENTIONS[_name]} and {_persona.id}")
+        MENTIONS[_name] = _persona.id
 
 
 def get_persona(persona_id: str) -> Persona | None:

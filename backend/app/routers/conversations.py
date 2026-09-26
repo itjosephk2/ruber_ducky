@@ -1,15 +1,27 @@
-from typing import Annotated
+import json
+import logging
+import re
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from typing import Annotated, Any
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.db import get_session
-from app.models import Conversation
-from app.schemas import ConversationCreate, ConversationDetail, ConversationSummary
+from app.db import SessionLocal, get_session
+from app.llm import stream_chat
+from app.models import Conversation, Message, MessageStatus, Role, utcnow
+from app.personas import PERSONAS
+from app.prompting import build_messages
+from app.routing import Route, choose_route
+from app.schemas import ConversationDetail, ConversationSummary, MessageCreate, MessageOut
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+logger = logging.getLogger(__name__)
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
@@ -22,8 +34,9 @@ async def list_conversations(session: SessionDep) -> list[Conversation]:
 
 
 @router.post("", response_model=ConversationSummary, status_code=status.HTTP_201_CREATED)
-async def create_conversation(body: ConversationCreate, session: SessionDep) -> Conversation:
-    conversation = Conversation(persona=body.persona)
+async def create_conversation(session: SessionDep) -> Conversation:
+    """An empty conversation. Both personas take part; @mentions pick who replies."""
+    conversation = Conversation()
     session.add(conversation)
     await session.commit()
     return conversation
@@ -31,6 +44,109 @@ async def create_conversation(body: ConversationCreate, session: SessionDep) -> 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
 async def get_conversation(conversation_id: str, session: SessionDep) -> Conversation:
+    return await _get_with_messages(session, conversation_id)
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conversation_id: str, session: SessionDep) -> Response:
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
+    # The database's ON DELETE CASCADE removes the messages (see passive_deletes in models.py).
+    await session.delete(conversation)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{conversation_id}/messages",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}, "description": "SSE stream"}},
+)
+async def send_message(
+    conversation_id: str, body: MessageCreate, session: SessionDep
+) -> StreamingResponse:
+    """Save the user's message, then stream the reply (or replies) as Server-Sent Events.
+
+    Events, in order:
+    - `user_message`: the saved user message
+    - `route`: who will reply, and why
+    - per reply: `reply_start` {persona}, many `token` {text}, then `reply_end` {message}
+    - `error` {detail} if the model call fails (the partial reply is saved as incomplete)
+    - `done` when everything is finished
+    """
+    conversation = await _get_with_messages(session, conversation_id)
+    last_persona = next((m.persona for m in reversed(conversation.messages) if m.persona), None)
+
+    user_message = Message(role=Role.USER, content=body.content)
+    conversation.messages.append(user_message)
+    if conversation.title is None:
+        conversation.title = _make_title(body.content)
+    conversation.updated_at = utcnow()
+    await session.commit()
+
+    return StreamingResponse(
+        _reply_stream(conversation.id, user_message, last_persona),
+        media_type="text/event-stream",
+        # Stop caches and proxies from holding the stream back.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _reply_stream(
+    conversation_id: str, user_message: Message, last_persona: str | None
+) -> AsyncIterator[str]:
+    yield _sse("user_message", MessageOut.model_validate(user_message).model_dump(mode="json"))
+
+    route = choose_route(user_message.content, last_persona)
+    yield _sse(
+        "route",
+        {"personas": route.personas, "routed_by": route.routed_by, "reason": route.reason},
+    )
+
+    # This runs after the endpoint has returned, when its request-scoped session may already
+    # be closed, so the stream opens a session of its own.
+    async with SessionLocal() as session:
+        for persona_id in route.personas:
+            persona = PERSONAS[persona_id]
+            # Reload each time: with two personas, the second sees the first one's reply.
+            history = await _load_history(session, conversation_id)
+            yield _sse("reply_start", {"persona": persona_id})
+
+            parts: list[str] = []
+            error: Exception | None = None
+            try:
+                # aclosing: if we stop early, the model stream is closed at once, which ends
+                # the provider request (and its token cost) instead of leaving it running.
+                async with aclosing(stream_chat(build_messages(persona, history))) as tokens:
+                    async for text in tokens:
+                        parts.append(text)
+                        yield _sse("token", {"text": text})
+            except Exception as exc:  # provider errors: bad key, rate limit, network...
+                logger.exception("reply from %s failed", persona_id)
+                error = exc
+            except BaseException:
+                # The client went away (Stop button, closed tab): we're being cancelled or
+                # closed. Save what arrived, shielded so the cancellation can't interrupt
+                # the save itself, then let the cancellation carry on.
+                with anyio.CancelScope(shield=True):
+                    await _save_reply(session, conversation_id, persona_id, route, parts, False)
+                raise
+
+            reply = await _save_reply(
+                session, conversation_id, persona_id, route, parts, complete=error is None
+            )
+            yield _sse(
+                "reply_end", {"message": MessageOut.model_validate(reply).model_dump(mode="json")}
+            )
+            if error is not None:
+                yield _sse("error", {"detail": _describe_error(error)})
+                return  # don't start the next persona after a failure
+
+    yield _sse("done", {})
+
+
+async def _get_with_messages(session: AsyncSession, conversation_id: str) -> Conversation:
     # Async SQLAlchemy can't lazy-load: touching conversation.messages later would need a
     # hidden query and fail. selectinload fetches the messages up front, in one extra query.
     result = await session.execute(
@@ -44,12 +160,56 @@ async def get_conversation(conversation_id: str, session: SessionDep) -> Convers
     return conversation
 
 
-@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_conversation(conversation_id: str, session: SessionDep) -> Response:
+async def _load_history(session: AsyncSession, conversation_id: str) -> list[Message]:
+    result = await session.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at)
+    )
+    return list(result.scalars())
+
+
+async def _save_reply(
+    session: AsyncSession,
+    conversation_id: str,
+    persona_id: str,
+    route: Route,
+    parts: list[str],
+    complete: bool,
+) -> Message:
+    reply = Message(
+        conversation_id=conversation_id,
+        role=Role.ASSISTANT,
+        persona=persona_id,
+        content="".join(parts),
+        status=MessageStatus.COMPLETE if complete else MessageStatus.INCOMPLETE,
+        routed_by=route.routed_by,
+        route_reason=route.reason,
+    )
+    session.add(reply)
     conversation = await session.get(Conversation, conversation_id)
-    if conversation is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
-    # The database's ON DELETE CASCADE removes the messages (see passive_deletes in models.py).
-    await session.delete(conversation)
+    if conversation is not None:
+        conversation.updated_at = utcnow()
     await session.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return reply
+
+
+def _sse(event: str, data: dict[str, Any]) -> str:
+    # One Server-Sent Event: a named event plus a JSON payload, ended by a blank line.
+    # json.dumps never emits raw newlines, so the payload always fits on one data: line.
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+def _describe_error(error: Exception) -> str:
+    # Short and safe to show in the UI; the full exception is in the server log.
+    message = str(error).strip() or "no details"
+    return f"{type(error).__name__}: {message[:300]}"
+
+
+def _make_title(content: str) -> str:
+    """A sidebar title from the first message: mentions removed, about 60 characters."""
+    text = re.sub(r"(?<!\w)@\w+", "", content)
+    text = " ".join(text.split()) or "New conversation"
+    if len(text) <= 60:
+        return text
+    return text[:60].rsplit(" ", 1)[0] + "…"

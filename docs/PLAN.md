@@ -1,6 +1,6 @@
 # Milestone 1 plan: chat with two personas
 
-Goal: a chat UI with two personas, Professor and Study Buddy (each a system prompt), with conversations saved in SQLite.
+Goal: a chat UI where two personas, Professor and Study Buddy (each a system prompt), take part in the same conversation, with conversations saved in SQLite. `@prof` / `@buddy` choose who replies; otherwise a small router model decides.
 
 ## Folder structure
 
@@ -20,6 +20,8 @@ rubber-duck/
 │   │   ├── models.py          # SQLAlchemy tables
 │   │   ├── schemas.py         # Pydantic request/response shapes
 │   │   ├── llm.py             # the only file that imports LiteLLM
+│   │   ├── routing.py         # who replies: @mentions, then router model, then fallback
+│   │   ├── prompting.py       # a conversation as one persona sees it
 │   │   ├── personas/
 │   │   │   ├── __init__.py    # loads the persona files into a registry
 │   │   │   ├── professor.md
@@ -34,9 +36,9 @@ rubber-duck/
     └── src/
         ├── app/
         │   ├── layout.tsx     # shell with the sidebar
-        │   ├── page.tsx       # new chat: pick a persona
+        │   ├── page.tsx       # start a new chat
         │   └── c/[id]/page.tsx  # one conversation
-        ├── components/        # Sidebar, PersonaPicker, MessageList, MessageInput
+        ├── components/        # Sidebar, MessageList, MessageInput (with @mention hints)
         └── lib/
             ├── api.ts         # typed fetch wrappers
             ├── stream.ts      # SSE parsing
@@ -52,8 +54,8 @@ Why this layout:
 ## Key design decisions
 
 1. **Data model.** Two tables:
-   - `conversations`: id, title, persona, created_at, updated_at
-   - `messages`: id, conversation_id, role, content, status, created_at
+   - `conversations`: id, title, created_at, updated_at
+   - `messages`: id, conversation_id, role, persona, content, status, routed_by, route_reason, created_at
 
    IDs are UUID strings. They look nicer in URLs and don't reveal how many conversations exist.
 
@@ -62,21 +64,25 @@ Why this layout:
    | Detail | Choice | Why |
    |---|---|---|
    | `role` | `user` / `assistant` | Matches LiteLLM's message format, so rows go straight into a model call. No `system`, since the persona prompt isn't stored. |
-   | `status` | `complete` / `incomplete` | Covers Stop and stream errors (decision 5). |
+   | `status` | `complete` / `incomplete` | Covers Stop and stream errors (decision 6). |
    | Enums | Stored as plain strings | A new value later needs no table rebuild. |
-   | `persona` | A string ID like `professor` | Points at a Markdown file, not a table. |
+   | `persona` (on messages) | A string ID like `professor`; null for the user's messages, enforced by a CHECK constraint | Points at a Markdown file, not a table. Moved from conversations to messages in step 5 so both personas can share a conversation. |
+   | `routed_by`, `route_reason` | `mention` / `model` / `fallback`, plus a short reason | Makes wrong routing picks visible, and gives data to tune the router. |
    | `title` | Nullable | Set from the first message in step 5. |
    | Deleting a conversation | Cascades to its messages | Enforced by the database (`ON DELETE CASCADE`, with SQLite's foreign keys switched on per connection). |
    | Index | `(conversation_id, created_at)` | Loading a chat's history in order is the most common query. |
    | Timestamps | UTC, set by the app, always timezone-aware in Python | SQLite has no timezone support, so a small column type (`UTCDateTime`) adds UTC back on read. |
 
    The schema will grow in later milestones. Alembic runs in batch mode (SQLite rebuilds a table to change it), and constraints have predictable names, so those changes are routine migrations.
-2. **The persona is fixed per conversation, and the system prompt isn't stored as a message.** It's added to the start of the message list on every call. If you improve a prompt, old conversations get the new version, and history stays clean.
-3. **Async end to end.** LiteLLM streaming (`acompletion(stream=True)`) is async, so the database uses async SQLAlchemy with `aiosqlite`. Mixing a sync database into an async stream works, but it's a common source of subtle bugs.
-4. **Streaming uses Server-Sent Events (SSE) over a POST request.** The browser's built-in `EventSource` only supports GET, so the frontend uses `fetch` and reads the response stream itself (about 30 lines in `stream.ts`). I'm deliberately not using the Vercel AI SDK's `useChat`: it's convenient, but it hides exactly the part you want to learn.
-5. **When to save.** The user's message is saved before the model call. Tokens are collected during the stream and the assistant message is saved once at the end. If the stream fails or you hit Stop, the partial text is saved with `status="incomplete"` rather than lost.
-6. **The frontend calls FastAPI directly, with CORS enabled.** The alternative is Next.js rewrites, which proxy requests and avoid CORS. But that proxy can buffer or compress SSE, which quietly breaks streaming.
-7. **Migrations with Alembic from day one.** The schema will change in later milestones. Starting with migrations costs about 10 minutes now and saves you from deleting your database later.
+2. **Both personas share a conversation, and system prompts aren't stored as messages.** Each reply records which persona wrote it. The persona's prompt is added at the start of the message list on every call, so improving a prompt improves old conversations too.
+
+   Model APIs only know "user" and "assistant", so `prompting.py` shows the chat from the replying persona's point of view: its own replies are "assistant"; the user's messages and the other persona's replies are "user", the latter labelled `[Professor]: ...`. Consecutive same-role turns are merged, because several providers require the two roles to alternate.
+3. **Who replies (`routing.py`).** In order: `@mentions` (exact, instant and free, so they always win; mentioning both gets two replies in that order), then a small router model (step 5b), then a fallback to whoever replied last, or the Professor in a new conversation. The choice and its reason are stored on each reply.
+4. **Async end to end.** LiteLLM streaming (`acompletion(stream=True)`) is async, so the database uses async SQLAlchemy with `aiosqlite`. Mixing a sync database into an async stream works, but it's a common source of subtle bugs.
+5. **Streaming uses Server-Sent Events (SSE) over a POST request.** The browser's built-in `EventSource` only supports GET, so the frontend uses `fetch` and reads the response stream itself (about 30 lines in `stream.ts`). I'm deliberately not using the Vercel AI SDK's `useChat`: it's convenient, but it hides exactly the part you want to learn.
+6. **When to save.** The user's message is saved before the model call. Tokens are collected during the stream and the assistant message is saved once at the end. If the stream fails or you hit Stop, the partial text is saved with `status="incomplete"` rather than lost. On Stop, the model request is closed too, so it stops costing tokens.
+7. **The frontend calls FastAPI directly, with CORS enabled.** The alternative is Next.js rewrites, which proxy requests and avoid CORS. But that proxy can buffer or compress SSE, which quietly breaks streaming.
+8. **Migrations with Alembic from day one.** The schema will change in later milestones. Starting with migrations costs about 10 minutes now and saves you from deleting your database later.
 
 ## API for this milestone
 
@@ -84,9 +90,9 @@ Why this layout:
 |---|---|---|
 | GET | `/personas` | List the personas (id, name, description) |
 | GET | `/conversations` | Sidebar list |
-| POST | `/conversations` | Create a conversation with `{persona}` |
+| POST | `/conversations` | Create an empty conversation |
 | GET | `/conversations/{id}` | A conversation with its messages |
-| POST | `/conversations/{id}/messages` | Send `{content}` and get an SSE stream back |
+| POST | `/conversations/{id}/messages` | Send `{content}` and get an SSE stream back: `user_message`, `route`, then per reply `reply_start`, `token`..., `reply_end`, and finally `done` (or `error`) |
 | DELETE | `/conversations/{id}` | Delete a conversation (optional, cheap) |
 
 ## Step-by-step plan
@@ -103,15 +109,18 @@ Each step ends with a check you can run, so you always know it works before movi
    - *Done when:* the script prints tokens as they arrive.
 4. **Conversation endpoints, no streaming yet.** Build everything in the table except the message endpoint.
    - *Done when:* it all works from FastAPI's built-in `/docs` page.
-5. **Streaming endpoint.** Save the user message, load the history, add the system prompt, stream SSE events (`token`, `done`, `error`), and save the assistant reply. Set the conversation title from the first message.
-   - *Done when:* `curl -N` shows tokens arriving one by one, and the conversation reloads correctly afterwards.
+5. **Multi-persona streaming endpoint.** Move `persona` onto messages (a migration that copies existing data), route by `@mention` with a fallback, build each persona's view of the chat, stream SSE events, and save each reply. Set the conversation title from the first message. `MOCK_LLM=true` fakes replies for work without an API key.
+   - *Done when:* `curl -N` shows tokens arriving one by one, `@prof @buddy` gets two replies where the second can see the first, and the conversation reloads correctly afterwards.
+
+   5b. **Router model.** When nothing is mentioned, a small cheap model (`ROUTER_MODEL`) picks the Professor, the Study Buddy or both, with a one-line reason. Any failure falls back as in step 5.
+   - *Done when:* un-mentioned messages are routed sensibly, and a broken router still gets a reply.
 6. **Backend tests.** Use pytest with an in-memory SQLite database. LiteLLM's `mock_response` parameter gives predictable responses without API calls or cost.
    - *Done when:* the tests pass offline.
-7. **Frontend data layer.** Write `types.ts` to match `schemas.py`, `api.ts`, and the sidebar and persona picker.
+7. **Frontend data layer.** Write `types.ts` to match `schemas.py`, `api.ts`, and the sidebar.
    - *Done when:* you can create a conversation from the UI and see it in the sidebar.
 8. **Chat view.** Load the history, send a message, parse the stream, and update the reply as tokens arrive.
    - *Done when:* a full conversation streams live and survives a page refresh.
-9. **Polish.** Add Markdown rendering (`react-markdown`), a Stop button (`AbortController`), auto-scroll, error messages, and a persona badge on each conversation.
+9. **Polish.** Add Markdown rendering (`react-markdown`), a Stop button (`AbortController`), auto-scroll, error messages, and a persona name and colour on each reply, and `@mention` hints in the input.
 10. **README.** Add a simple architecture diagram, the decisions above, and setup steps. For a portfolio, the "why" is worth as much as the code.
 
 ## Out of scope for this milestone
