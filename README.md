@@ -44,6 +44,15 @@ npm install
 npm run dev
 ```
 
+### Tests
+
+```bash
+cd backend
+uv run pytest
+```
+
+They run offline in under a second: a fake model stands in for the real ones (no keys, no cost, no Ollama needed), and each run uses a throwaway database built by the real migrations.
+
 ### Free local models (optional)
 
 To run everything on your own machine with no API key or cost, install [Ollama](https://ollama.com) and build the project's model once:

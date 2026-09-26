@@ -28,3 +28,13 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Makes `import app` work in tests, as it does when running from backend/.
+pythonpath = ["."]
+
+[tool.ruff.lint.isort]
+# backend/alembic/ (our migrations folder) would otherwise make ruff treat the alembic
+# library as our own code.
+known-third-party = ["alembic"]

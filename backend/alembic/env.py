@@ -1,11 +1,11 @@
 import asyncio
 from logging.config import fileConfig
 
+from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from alembic import context
 from app.config import get_settings
 from app.models import Base  # importing models registers the tables on Base.metadata
 
@@ -18,8 +18,10 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# One source of truth for the DB location: the app's settings (env / .env), not alembic.ini.
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# The DB location comes from the app's settings (env / .env), not alembic.ini, unless the
+# caller already set one (the tests do, to migrate a throwaway database).
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option("sqlalchemy.url", get_settings().database_url)
 
 # Lets `alembic revision --autogenerate` diff the models against the database.
 target_metadata = Base.metadata
