@@ -56,6 +56,21 @@ Why this layout:
    - `messages`: id, conversation_id, role, content, status, created_at
 
    IDs are UUID strings. They look nicer in URLs and don't reveal how many conversations exist.
+
+   Column details (settled in step 2):
+
+   | Detail | Choice | Why |
+   |---|---|---|
+   | `role` | `user` / `assistant` | Matches LiteLLM's message format, so rows go straight into a model call. No `system`, since the persona prompt isn't stored. |
+   | `status` | `complete` / `incomplete` | Covers Stop and stream errors (decision 5). |
+   | Enums | Stored as plain strings | A new value later needs no table rebuild. |
+   | `persona` | A string ID like `professor` | Points at a Markdown file, not a table. |
+   | `title` | Nullable | Set from the first message in step 5. |
+   | Deleting a conversation | Cascades to its messages | Enforced by the database (`ON DELETE CASCADE`, with SQLite's foreign keys switched on per connection). |
+   | Index | `(conversation_id, created_at)` | Loading a chat's history in order is the most common query. |
+   | Timestamps | UTC, set by the app, always timezone-aware in Python | SQLite has no timezone support, so a small column type (`UTCDateTime`) adds UTC back on read. |
+
+   The schema will grow in later milestones. Alembic runs in batch mode (SQLite rebuilds a table to change it), and constraints have predictable names, so those changes are routine migrations.
 2. **The persona is fixed per conversation, and the system prompt isn't stored as a message.** It's added to the start of the message list on every call. If you improve a prompt, old conversations get the new version, and history stays clean.
 3. **Async end to end.** LiteLLM streaming (`acompletion(stream=True)`) is async, so the database uses async SQLAlchemy with `aiosqlite`. Mixing a sync database into an async stream works, but it's a common source of subtle bugs.
 4. **Streaming uses Server-Sent Events (SSE) over a POST request.** The browser's built-in `EventSource` only supports GET, so the frontend uses `fetch` and reads the response stream itself (about 30 lines in `stream.ts`). I'm deliberately not using the Vercel AI SDK's `useChat`: it's convenient, but it hides exactly the part you want to learn.

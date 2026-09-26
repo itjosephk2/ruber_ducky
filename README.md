@@ -29,6 +29,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Node.js 20+.
 cd backend
 cp .env.example .env   # then add your API key
 uv sync
+uv run alembic upgrade head   # create or update the SQLite database
 uv run uvicorn app.main:app --reload
 ```
 
