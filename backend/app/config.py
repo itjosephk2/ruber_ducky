@@ -23,6 +23,9 @@ class Settings(BaseSettings):
 
     # LiteLLM "provider/model" string. Switching to a local model later is a change here only.
     model: str = "anthropic/claude-sonnet-5"
+    # Small, cheap model that picks who replies when nothing is @mentioned (see routing.py).
+    # Set ROUTER_MODEL= (empty) to switch it off and always use the fallback.
+    router_model: str = "anthropic/claude-haiku-4-5"
     # Fake every model reply (no API key or cost). Handy for UI work and demos.
     mock_llm: bool = False
     database_url: str = "sqlite+aiosqlite:///./rubber_duck.db"

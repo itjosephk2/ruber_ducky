@@ -6,6 +6,7 @@ A file looks like this (the file name, minus .md, is the persona's id):
     name: Professor
     description: One line shown in the UI.
     mentions: professor, prof       (names that summon it with @, e.g. "@prof")
+    route_when: explanations, ...   (tells the router model when to pick this persona)
     ---
     The system prompt, as plain text.
 """
@@ -22,6 +23,7 @@ class Persona:
     name: str
     description: str
     mentions: tuple[str, ...]
+    route_when: str
     system_prompt: str
 
 
@@ -35,6 +37,7 @@ def _parse(path: Path) -> Persona:
         name=fields["name"].strip(),
         description=fields["description"].strip(),
         mentions=tuple(m.strip().lower() for m in fields["mentions"].split(",") if m.strip()),
+        route_when=fields["route_when"].strip(),
         system_prompt=body.strip(),
     )
 

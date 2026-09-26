@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator
 from typing import TypedDict
 
 import litellm
-from litellm import CustomStreamWrapper
+from litellm import CustomStreamWrapper, ModelResponse
 
 from app.config import get_settings
 
@@ -56,6 +56,29 @@ async def stream_chat(
             yield text
             if delay:
                 await asyncio.sleep(delay)
+
+
+async def complete(
+    messages: list[ChatMessage],
+    model: str,
+    *,
+    max_tokens: int,
+    timeout: float,
+    mock_response: str | None = None,
+) -> str:
+    """One short, non-streamed reply, for internal jobs like routing.
+
+    Raises LiteLLM exceptions (including timeouts) like stream_chat does.
+    """
+    response = await litellm.acompletion(
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        mock_response=mock_response,
+    )
+    assert isinstance(response, ModelResponse)  # stream=False: always a full response
+    return response.choices[0].message.content or ""
 
 
 def _mock_reply(messages: list[ChatMessage]) -> str:

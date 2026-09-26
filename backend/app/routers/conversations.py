@@ -76,7 +76,6 @@ async def send_message(
     - `done` when everything is finished
     """
     conversation = await _get_with_messages(session, conversation_id)
-    last_persona = next((m.persona for m in reversed(conversation.messages) if m.persona), None)
 
     user_message = Message(role=Role.USER, content=body.content)
     conversation.messages.append(user_message)
@@ -86,31 +85,32 @@ async def send_message(
     await session.commit()
 
     return StreamingResponse(
-        _reply_stream(conversation.id, user_message, last_persona),
+        _reply_stream(conversation.id, user_message),
         media_type="text/event-stream",
         # Stop caches and proxies from holding the stream back.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _reply_stream(
-    conversation_id: str, user_message: Message, last_persona: str | None
-) -> AsyncIterator[str]:
+async def _reply_stream(conversation_id: str, user_message: Message) -> AsyncIterator[str]:
+    # Sent first, so the UI can show the saved message while the router is still thinking.
     yield _sse("user_message", MessageOut.model_validate(user_message).model_dump(mode="json"))
-
-    route = choose_route(user_message.content, last_persona)
-    yield _sse(
-        "route",
-        {"personas": route.personas, "routed_by": route.routed_by, "reason": route.reason},
-    )
 
     # This runs after the endpoint has returned, when its request-scoped session may already
     # be closed, so the stream opens a session of its own.
     async with SessionLocal() as session:
-        for persona_id in route.personas:
+        history = await _load_history(session, conversation_id)
+        route = await choose_route(history)
+        yield _sse(
+            "route",
+            {"personas": route.personas, "routed_by": route.routed_by, "reason": route.reason},
+        )
+
+        for i, persona_id in enumerate(route.personas):
             persona = PERSONAS[persona_id]
-            # Reload each time: with two personas, the second sees the first one's reply.
-            history = await _load_history(session, conversation_id)
+            if i > 0:
+                # Reload: with two personas, the second must see the first one's reply.
+                history = await _load_history(session, conversation_id)
             yield _sse("reply_start", {"persona": persona_id})
 
             parts: list[str] = []
