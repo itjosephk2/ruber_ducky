@@ -55,7 +55,7 @@ Why this layout:
 
 1. **Data model.** Two tables:
    - `conversations`: id, title, created_at, updated_at
-   - `messages`: id, conversation_id, role, persona, content, status, routed_by, route_reason, created_at
+   - `messages`: id, conversation_id, role, persona, model, content, status, routed_by, route_reason, created_at
 
    IDs are UUID strings. They look nicer in URLs and don't reveal how many conversations exist.
 
@@ -67,6 +67,7 @@ Why this layout:
    | `status` | `complete` / `incomplete` | Covers Stop and stream errors (decision 6). |
    | Enums | Stored as plain strings | A new value later needs no table rebuild. |
    | `persona` (on messages) | A string ID like `professor`; null for the user's messages, enforced by a CHECK constraint | Points at a Markdown file, not a table. Moved from conversations to messages in step 5 so both personas can share a conversation. |
+   | `model` (on messages) | A `model_catalog.toml` id like `local` | Records which model wrote each reply, so models can be compared in one chat. |
    | `routed_by`, `route_reason` | `mention` / `model` / `fallback`, plus a short reason | Makes wrong routing picks visible, and gives data to tune the router. |
    | `title` | Nullable | Set from the first message in step 5. |
    | Deleting a conversation | Cascades to its messages | Enforced by the database (`ON DELETE CASCADE`, with SQLite's foreign keys switched on per connection). |
@@ -78,6 +79,7 @@ Why this layout:
 
    Model APIs only know "user" and "assistant", so `prompting.py` shows the chat from the replying persona's point of view: its own replies are "assistant"; the user's messages and the other persona's replies are "user", the latter labelled `[Professor]: ...`. Consecutive same-role turns are merged, because several providers require the two roles to alternate.
 3. **Who replies (`routing.py`).** In order: `@mentions` (exact, instant and free, so they always win; mentioning both gets two replies in that order), then a small router model (step 5b), then a fallback to whoever replied last, or the Professor in a new conversation. The choice and its reason are stored on each reply.
+3b. **Models are chosen per persona.** `model_catalog.toml` lists the usable models (local via Ollama, Gemini, Claude, GPT) by short id. For each reply the model is: the UI's choice for that persona (sent with the message), else the persona file's `model:`, else `DEFAULT_MODEL` (`local`, free). `GET /models` reports which models are usable right now (API key set, or Ollama running), and a reply whose model is unusable gets a clear error instead of a failed call. The router has its own `ROUTER_MODEL`, so choosing a paid chat model doesn't make routing cost money.
 4. **Async end to end.** LiteLLM streaming (`acompletion(stream=True)`) is async, so the database uses async SQLAlchemy with `aiosqlite`. Mixing a sync database into an async stream works, but it's a common source of subtle bugs.
 5. **Streaming uses Server-Sent Events (SSE) over a POST request.** The browser's built-in `EventSource` only supports GET, so the frontend uses `fetch` and reads the response stream itself (about 30 lines in `stream.ts`). I'm deliberately not using the Vercel AI SDK's `useChat`: it's convenient, but it hides exactly the part you want to learn.
 6. **When to save.** The user's message is saved before the model call. Tokens are collected during the stream and the assistant message is saved once at the end. If the stream fails or you hit Stop, the partial text is saved with `status="incomplete"` rather than lost. On Stop, the model request is closed too, so it stops costing tokens.
@@ -88,11 +90,12 @@ Why this layout:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/personas` | List the personas (id, name, description) |
+| GET | `/personas` | List the personas (id, name, description, default model) |
+| GET | `/models` | List the models and whether each is usable right now |
 | GET | `/conversations` | Sidebar list |
 | POST | `/conversations` | Create an empty conversation |
 | GET | `/conversations/{id}` | A conversation with its messages |
-| POST | `/conversations/{id}/messages` | Send `{content}` and get an SSE stream back: `user_message`, `route`, then per reply `reply_start`, `token`..., `reply_end`, and finally `done` (or `error`) |
+| POST | `/conversations/{id}/messages` | Send `{content, models?}` (`models` picks a model per persona) and get an SSE stream back: `user_message`, `route`, then per reply `reply_start`, `token`..., `reply_end`, and finally `done` (or `error`) |
 | DELETE | `/conversations/{id}` | Delete a conversation (optional, cheap) |
 
 ## Step-by-step plan
@@ -120,7 +123,7 @@ Each step ends with a check you can run, so you always know it works before movi
    - *Done when:* you can create a conversation from the UI and see it in the sidebar.
 8. **Chat view.** Load the history, send a message, parse the stream, and update the reply as tokens arrive.
    - *Done when:* a full conversation streams live and survives a page refresh.
-9. **Polish.** Add Markdown rendering (`react-markdown`), a Stop button (`AbortController`), auto-scroll, error messages, and a persona name and colour on each reply, and `@mention` hints in the input.
+9. **Polish.** Add Markdown rendering (`react-markdown`), a Stop button (`AbortController`), auto-scroll, error messages, and a persona name and colour on each reply, `@mention` hints in the input, a model picker for each persona (remembered between visits), and the model's name on each reply.
 10. **README.** Add a simple architecture diagram, the decisions above, and setup steps. For a portfolio, the "why" is worth as much as the code.
 
 ## Out of scope for this milestone

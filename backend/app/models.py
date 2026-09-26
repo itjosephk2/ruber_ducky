@@ -87,6 +87,9 @@ class Message(Base):
     # Which persona wrote this reply: an id like "professor", pointing at
     # app/personas/<id>.md, not at a table. Null for the user's messages.
     persona: Mapped[str | None] = mapped_column(String(50))
+    # Which model wrote this reply: a model_catalog.toml id like "local". Null for the
+    # user's messages, and for replies from before models could be chosen.
+    model: Mapped[str | None] = mapped_column(String(50))
     content: Mapped[str] = mapped_column(Text)
     status: Mapped[MessageStatus] = mapped_column(
         _str_enum(MessageStatus), default=MessageStatus.COMPLETE

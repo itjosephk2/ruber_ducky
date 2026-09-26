@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from app.config import get_settings
 from app.llm import ChatMessage, complete
+from app.model_catalog import get_model
 from app.models import Message, Role, RoutedBy
 from app.personas import MENTIONS, PERSONAS
 
@@ -63,7 +64,7 @@ async def choose_route(history: list[Message]) -> Route:
         try:
             raw = await complete(
                 _router_prompt(history, last_persona),
-                settings.router_model,
+                get_model(settings.router_model),
                 max_tokens=100,
                 # Generous for local models, which may need a few seconds to load.
                 timeout=20,

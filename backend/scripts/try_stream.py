@@ -13,7 +13,9 @@ import asyncio
 import sys
 import time
 
+from app.config import get_settings
 from app.llm import ChatMessage, stream_chat
+from app.model_catalog import MODELS, get_model
 from app.personas import PERSONAS
 
 
@@ -23,7 +25,9 @@ async def main() -> None:
     )
     parser.add_argument("persona", choices=sorted(PERSONAS))
     parser.add_argument("message")
-    parser.add_argument("--model", help="LiteLLM model string (default: MODEL setting)")
+    parser.add_argument(
+        "--model", choices=sorted(MODELS), help="model id (default: the persona's model)"
+    )
     parser.add_argument("--mock", action="store_true", help="fake the reply, no API call")
     args = parser.parse_args()
 
@@ -41,7 +45,9 @@ async def main() -> None:
     start = time.perf_counter()
     first_token_at = None
     pieces = 0
-    async for text in stream_chat(messages, args.model, mock_response=mock):
+    model = get_model(args.model or persona.model or get_settings().default_model)
+    print(f"[{persona.name} on {model.name}]", file=sys.stderr)
+    async for text in stream_chat(messages, model, mock_response=mock):
         if first_token_at is None:
             first_token_at = time.perf_counter()
         pieces += 1

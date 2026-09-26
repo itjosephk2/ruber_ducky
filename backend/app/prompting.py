@@ -18,7 +18,10 @@ def _group_note(persona: Persona) -> str:
         f"You are in a study chat with the user and {', '.join(others)}. "
         'Their replies appear in user turns, labelled like "[Name]: ...". '
         "You may build on or refer to what they said. Speak only as yourself: "
-        "never write their lines, and don't start your reply with your own name label."
+        "never write their lines, and don't start your reply with your own name label. "
+        "@mentions in the user's messages (like @prof or @buddy) only choose who replies; "
+        "if several of you are mentioned, the others answer separately, so give only your "
+        "own answer."
     )
 
 

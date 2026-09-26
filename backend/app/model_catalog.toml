@@ -1,0 +1,54 @@
+# Models the app can use. Each persona can be set to any of them from the UI.
+#
+#   id                a short name used by the API, the UI and .env (DEFAULT_MODEL, ROUTER_MODEL)
+#   name              shown in the UI
+#   litellm           LiteLLM "provider/model" string; the key it needs comes from backend/.env
+#   cost              "free" (runs locally), "free-tier" (rate-limited free API) or "paid"
+#   reasoning_effort  optional: none / minimal / low / medium / high. How much hidden
+#                     "thinking" before answering; unset = the model's default.
+#
+# A model shows as unavailable in the UI until its API key is set (or, for local models,
+# until Ollama is running with that model).
+
+[[models]]
+id = "local"
+name = "Qwen 3.5 4B (local)"
+litellm = "ollama_chat/rubber-duck-qwen"  # built from backend/ollama/Modelfile
+cost = "free"
+reasoning_effort = "none"  # otherwise it thinks silently for a minute first
+
+[[models]]
+id = "gemini-lite"
+name = "Gemini Flash-Lite"
+litellm = "gemini/gemini-flash-lite-latest"
+cost = "free-tier"
+
+[[models]]
+id = "gemini-flash"
+name = "Gemini 3.8 Flash"
+litellm = "gemini/gemini-3.8-flash"
+cost = "free-tier"
+
+[[models]]
+id = "claude-haiku"
+name = "Claude Haiku 4.5"
+litellm = "anthropic/claude-haiku-4-5"
+cost = "paid"
+
+[[models]]
+id = "claude-sonnet"
+name = "Claude Sonnet 5"
+litellm = "anthropic/claude-sonnet-5"
+cost = "paid"
+
+[[models]]
+id = "gpt-nano"
+name = "GPT-5.4 nano"
+litellm = "openai/gpt-5.4-nano"
+cost = "paid"
+
+[[models]]
+id = "gpt"
+name = "GPT-5.5"
+litellm = "openai/gpt-5.5"
+cost = "paid"

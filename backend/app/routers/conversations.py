@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.config import get_settings
 from app.db import SessionLocal, get_session
 from app.llm import stream_chat
+from app.model_catalog import get_model, unavailable_reason
 from app.models import Conversation, Message, MessageStatus, Role, utcnow
 from app.personas import PERSONAS
 from app.prompting import build_messages
@@ -71,8 +73,9 @@ async def send_message(
     Events, in order:
     - `user_message`: the saved user message
     - `route`: who will reply, and why
-    - per reply: `reply_start` {persona}, many `token` {text}, then `reply_end` {message}
-    - `error` {detail} if the model call fails (the partial reply is saved as incomplete)
+    - per reply: `reply_start` {persona, model}, many `token` {text}, then `reply_end` {message}
+    - `error` {detail} if a persona's model is unavailable, or the model call fails (any
+      partial reply is saved as incomplete)
     - `done` when everything is finished
     """
     conversation = await _get_with_messages(session, conversation_id)
@@ -85,14 +88,16 @@ async def send_message(
     await session.commit()
 
     return StreamingResponse(
-        _reply_stream(conversation.id, user_message),
+        _reply_stream(conversation.id, user_message, body.models),
         media_type="text/event-stream",
         # Stop caches and proxies from holding the stream back.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
-async def _reply_stream(conversation_id: str, user_message: Message) -> AsyncIterator[str]:
+async def _reply_stream(
+    conversation_id: str, user_message: Message, chosen_models: dict[str, str]
+) -> AsyncIterator[str]:
     # Sent first, so the UI can show the saved message while the router is still thinking.
     yield _sse("user_message", MessageOut.model_validate(user_message).model_dump(mode="json"))
 
@@ -108,17 +113,25 @@ async def _reply_stream(conversation_id: str, user_message: Message) -> AsyncIte
 
         for i, persona_id in enumerate(route.personas):
             persona = PERSONAS[persona_id]
+            # The UI's pick for this persona, else its persona file's model, else the default.
+            model = get_model(
+                chosen_models.get(persona_id) or persona.model or get_settings().default_model
+            )
+            if not get_settings().mock_llm and (reason := await unavailable_reason(model)):
+                yield _sse("error", {"detail": f"{persona.name} can't use {model.name}: {reason}"})
+                return
             if i > 0:
                 # Reload: with two personas, the second must see the first one's reply.
                 history = await _load_history(session, conversation_id)
-            yield _sse("reply_start", {"persona": persona_id})
+            yield _sse("reply_start", {"persona": persona_id, "model": model.id})
 
             parts: list[str] = []
             error: Exception | None = None
             try:
                 # aclosing: if we stop early, the model stream is closed at once, which ends
                 # the provider request (and its token cost) instead of leaving it running.
-                async with aclosing(stream_chat(build_messages(persona, history))) as tokens:
+                messages = build_messages(persona, history)
+                async with aclosing(stream_chat(messages, model)) as tokens:
                     async for text in tokens:
                         parts.append(text)
                         yield _sse("token", {"text": text})
@@ -130,11 +143,13 @@ async def _reply_stream(conversation_id: str, user_message: Message) -> AsyncIte
                 # closed. Save what arrived, shielded so the cancellation can't interrupt
                 # the save itself, then let the cancellation carry on.
                 with anyio.CancelScope(shield=True):
-                    await _save_reply(session, conversation_id, persona_id, route, parts, False)
+                    await _save_reply(
+                        session, conversation_id, persona_id, model.id, route, parts, False
+                    )
                 raise
 
             reply = await _save_reply(
-                session, conversation_id, persona_id, route, parts, complete=error is None
+                session, conversation_id, persona_id, model.id, route, parts, error is None
             )
             yield _sse(
                 "reply_end", {"message": MessageOut.model_validate(reply).model_dump(mode="json")}
@@ -173,6 +188,7 @@ async def _save_reply(
     session: AsyncSession,
     conversation_id: str,
     persona_id: str,
+    model_id: str,
     route: Route,
     parts: list[str],
     complete: bool,
@@ -181,6 +197,7 @@ async def _save_reply(
         conversation_id=conversation_id,
         role=Role.ASSISTANT,
         persona=persona_id,
+        model=model_id,
         content="".join(parts),
         status=MessageStatus.COMPLETE if complete else MessageStatus.INCOMPLETE,
         routed_by=route.routed_by,

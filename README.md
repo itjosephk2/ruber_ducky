@@ -54,7 +54,11 @@ ollama pull qwen3.5:4b
 ollama create rubber-duck-qwen -f backend/ollama/Modelfile
 ```
 
-Then in `backend/.env` set `MODEL` and `ROUTER_MODEL` to `ollama_chat/rubber-duck-qwen`, and `REASONING_EFFORT=none` (otherwise the model "thinks" silently for a minute before answering). One model does both jobs, because two small models don't fit in 16 GB alongside everything else and would keep swapping.
+That's the `local` model, which `backend/.env` uses by default for both chat and routing. One model does both jobs, because two small models don't fit in 16 GB alongside everything else and would keep swapping.
+
+### Choosing models
+
+The models the app can use are listed in [backend/app/model_catalog.toml](backend/app/model_catalog.toml): the free local one, Gemini (free tier), Claude and GPT (paid). A model becomes available once its provider's API key is in `backend/.env`. Each persona's model can be picked in the UI; the defaults come from `DEFAULT_MODEL` or a `model:` line in the persona's file, and each reply records which model wrote it.
 
 For UI work, `MOCK_LLM=true` fakes every reply instead.
 

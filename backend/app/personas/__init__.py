@@ -7,12 +7,15 @@ A file looks like this (the file name, minus .md, is the persona's id):
     description: One line shown in the UI.
     mentions: professor, prof       (names that summon it with @, e.g. "@prof")
     route_when: explanations, ...   (tells the router model when to pick this persona)
+    model: local                    (optional default model id from model_catalog.toml)
     ---
     The system prompt, as plain text.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.model_catalog import MODELS
 
 PERSONA_DIR = Path(__file__).parent
 
@@ -24,6 +27,7 @@ class Persona:
     description: str
     mentions: tuple[str, ...]
     route_when: str
+    model: str | None  # default model id; the UI can override it per persona
     system_prompt: str
 
 
@@ -32,12 +36,16 @@ def _parse(path: Path) -> Persona:
     text = path.read_text(encoding="utf-8")
     _, header, body = text.split("---\n", 2)
     fields = dict(line.split(":", 1) for line in header.strip().splitlines())
+    model = fields.get("model", "").strip() or None
+    if model is not None and model not in MODELS:
+        raise ValueError(f"{path.name}: unknown model {model!r}; see model_catalog.toml")
     return Persona(
         id=path.stem,
         name=fields["name"].strip(),
         description=fields["description"].strip(),
         mentions=tuple(m.strip().lower() for m in fields["mentions"].split(",") if m.strip()),
         route_when=fields["route_when"].strip(),
+        model=model,
         system_prompt=body.strip(),
     )
 
