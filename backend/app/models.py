@@ -56,6 +56,9 @@ class Conversation(Base):
     messages: Mapped[list["Message"]] = relationship(
         back_populates="conversation",
         cascade="all, delete-orphan",
+        # On delete, let the database's ON DELETE CASCADE remove the messages instead of
+        # SQLAlchemy loading them first (a lazy load, which async sessions can't do).
+        passive_deletes=True,
         order_by="Message.created_at",
     )
 
