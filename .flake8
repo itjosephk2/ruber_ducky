@@ -1,0 +1,4 @@
+[flake8]
+# Match ruff's line length in backend/pyproject.toml; 79 is too tight for modern screens.
+max-line-length = 100
+exclude = .venv,node_modules,.next,backend/alembic/versions

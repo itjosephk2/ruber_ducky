@@ -63,7 +63,9 @@ class Conversation(Base):
 class Message(Base):
     __tablename__ = "messages"
     # Loading one conversation's history in order is the most common query.
-    __table_args__ = (Index("ix_messages_conversation_id_created_at", "conversation_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_messages_conversation_id_created_at", "conversation_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     conversation_id: Mapped[str] = mapped_column(

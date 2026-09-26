@@ -1,6 +1,12 @@
 from functools import lru_cache
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Put .env into the real environment too. Settings below reads .env on its own, but
+# LiteLLM looks for provider keys (ANTHROPIC_API_KEY, ...) only in os.environ.
+# Variables already set in the shell win over .env.
+load_dotenv(".env")
 
 
 class Settings(BaseSettings):
@@ -11,7 +17,7 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        # .env also holds provider API keys, which LiteLLM reads itself; don't reject them here.
+        # .env also holds provider API keys, meant for LiteLLM (via os.environ); don't reject them.
         extra="ignore",
     )
 
