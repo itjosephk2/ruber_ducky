@@ -4,7 +4,7 @@ A study app with two AI tutors in the same conversation: a rigorous **Professor*
 
 Built as a learning and portfolio project, with the reasoning behind each choice written down.
 
-![A conversation: the Professor (on a local model) explains pointers in C, then the Study Buddy (on Gemini) quizzes the user on it](docs/screenshot.png)
+![A conversation: the Professor (on Gemini Flash) explains double pointers in C and ends with a quick check, which the Study Buddy (on Gemini Flash-Lite) picks up to quiz the user](docs/screenshot.png)
 
 ## Features
 
