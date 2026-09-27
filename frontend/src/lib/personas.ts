@@ -1,21 +1,30 @@
 // How each persona looks in the chat. Unknown personas get neutral colours.
 
-const STYLES: Record<string, { label: string; bubble: string }> = {
+interface PersonaStyle {
+  label: string; // the name's text colour
+  avatar: string; // the round badge next to each reply
+  dot: string; // small colour marker, e.g. in the model picker
+}
+
+const STYLES: Record<string, PersonaStyle> = {
   professor: {
     label: "text-indigo-700 dark:text-indigo-300",
-    bubble: "border-indigo-200 bg-indigo-50/60 dark:border-indigo-900 dark:bg-indigo-950/40",
+    avatar: "bg-indigo-600 text-white dark:bg-indigo-500",
+    dot: "bg-indigo-500",
   },
   study_buddy: {
     label: "text-emerald-700 dark:text-emerald-300",
-    bubble: "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/40",
+    avatar: "bg-emerald-600 text-white dark:bg-emerald-500",
+    dot: "bg-emerald-500",
   },
 };
 
-const NEUTRAL = {
-  label: "text-zinc-600 dark:text-zinc-400",
-  bubble: "border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900",
+const NEUTRAL: PersonaStyle = {
+  label: "text-zinc-700 dark:text-zinc-300",
+  avatar: "bg-zinc-500 text-white",
+  dot: "bg-zinc-400",
 };
 
-export function personaStyle(personaId: string | null) {
+export function personaStyle(personaId: string | null): PersonaStyle {
   return (personaId && STYLES[personaId]) || NEUTRAL;
 }

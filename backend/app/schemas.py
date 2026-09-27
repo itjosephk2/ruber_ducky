@@ -45,6 +45,12 @@ class ConversationSummary(BaseModel):
     updated_at: datetime
 
 
+class ConversationUpdate(BaseModel):
+    """A rename. Whitespace is trimmed, so a blank title is rejected (422)."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

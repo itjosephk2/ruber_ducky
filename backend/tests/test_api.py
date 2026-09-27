@@ -69,3 +69,28 @@ async def test_bad_message_bodies_are_422(client, body) -> None:
     conversation = (await client.post("/conversations")).json()
     response = await client.post(f"/conversations/{conversation['id']}/messages", json=body)
     assert response.status_code == 422
+
+
+async def test_rename_keeps_the_sidebar_order(client) -> None:
+    older = (await client.post("/conversations")).json()
+    newer = (await client.post("/conversations")).json()
+
+    response = await client.patch(f"/conversations/{older['id']}", json={"title": "  Exam prep "})
+    assert response.status_code == 200
+    assert response.json()["title"] == "Exam prep"  # trimmed
+    assert response.json()["updated_at"] == older["updated_at"]  # not counted as activity
+
+    listed = (await client.get("/conversations")).json()
+    assert [c["id"] for c in listed] == [newer["id"], older["id"]]
+
+
+@pytest.mark.parametrize("body", [{"title": ""}, {"title": "   "}, {"title": "x" * 201}, {}])
+async def test_bad_renames_are_422(client, body) -> None:
+    conversation = (await client.post("/conversations")).json()
+    response = await client.patch(f"/conversations/{conversation['id']}", json=body)
+    assert response.status_code == 422
+
+
+async def test_rename_unknown_conversation_is_404(client) -> None:
+    response = await client.patch("/conversations/nope", json={"title": "x"})
+    assert response.status_code == 404

@@ -14,7 +14,7 @@ import { ModelPicker } from "./ModelPicker";
 const STICK_TO_BOTTOM_PX = 80;
 
 export function ChatView({ conversation }: { conversation: ConversationDetail }) {
-  const { modelChoices, refreshConversations } = useAppState();
+  const { modelChoices, refreshConversations, takeFirstMessage } = useAppState();
   const [messages, setMessages] = useState<Message[]>(conversation.messages);
   const [pending, setPending] = useState<PendingReply | null>(null);
   const [sending, setSending] = useState(false);
@@ -31,6 +31,13 @@ export function ChatView({ conversation }: { conversation: ConversationDetail })
     const el = scroller.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages, pending]);
+
+  // Arrived from the home page with a first message: send it now.
+  useEffect(() => {
+    const first = takeFirstMessage(conversation.id);
+    if (first) send(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
 
   function onScroll() {
     const el = scroller.current;
@@ -83,6 +90,9 @@ export function ChatView({ conversation }: { conversation: ConversationDetail })
           case "error":
             setError(data.detail);
             break;
+          case "title": // the chat has been named: show it in the sidebar
+            refreshConversations();
+            break;
           case "done":
             break;
         }
@@ -108,29 +118,34 @@ export function ChatView({ conversation }: { conversation: ConversationDetail })
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl px-6 py-6">
+        <div className="mx-auto w-full max-w-3xl px-6 pt-10 pb-6">
           {messages.length === 0 && !pending ? (
-            <p className="mt-16 text-center text-zinc-500">
-              Ask anything to start. The Professor and the Study Buddy are both here.
-            </p>
+            <div className="mt-24 text-center">
+              <p className="text-2xl font-semibold tracking-tight">What are we studying?</p>
+              <p className="mt-2 text-zinc-500">
+                The Professor and the Study Buddy are both here.
+              </p>
+            </div>
           ) : (
             <MessageList messages={messages} pending={pending} routing={routing} />
           )}
         </div>
       </div>
 
-      <div className="border-t border-zinc-200 dark:border-zinc-800">
-        <div className="mx-auto w-full max-w-3xl space-y-3 px-6 py-4">
-          <ModelPicker disabled={sending} />
+      <div className="relative">
+        {/* Fades the messages out as they scroll under the composer. */}
+        <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-background to-transparent" />
+        <div className="mx-auto w-full max-w-3xl space-y-2 px-6 pb-5">
           {error && (
             <p
               role="alert"
-              className="rounded-md bg-red-50 p-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+              className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/60 dark:text-red-300"
             >
               {error}
             </p>
           )}
           <MessageInput onSend={send} onStop={() => abort.current?.abort()} sending={sending} />
+          <ModelPicker disabled={sending} />
         </div>
       </div>
     </div>

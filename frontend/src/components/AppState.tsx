@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -25,6 +26,10 @@ interface AppState {
   setModelChoice: (personaId: string, modelId: string) => void;
   refreshConversations: () => Promise<void>;
   error: string | null; // e.g. the backend isn't running
+  // The home page creates a chat from your first message, then hands that message to the
+  // chat's page to send. take returns it once (then forgets it), so it's never sent twice.
+  setFirstMessage: (conversationId: string, content: string) => void;
+  takeFirstMessage: (conversationId: string) => string | null;
 }
 
 const AppStateContext = createContext<AppState | null>(null);
@@ -35,6 +40,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [models, setModels] = useState<Model[]>([]);
   const [modelChoices, setModelChoices] = useState<ModelChoices>({});
   const [error, setError] = useState<string | null>(null);
+  const firstMessage = useRef<{ conversationId: string; content: string } | null>(null);
 
   const refreshConversations = useCallback(async () => {
     try {
@@ -71,6 +77,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const setFirstMessage = useCallback((conversationId: string, content: string) => {
+    firstMessage.current = { conversationId, content };
+  }, []);
+
+  const takeFirstMessage = useCallback((conversationId: string) => {
+    const first = firstMessage.current;
+    if (first?.conversationId !== conversationId) return null;
+    firstMessage.current = null;
+    return first.content;
+  }, []);
+
   return (
     <AppStateContext.Provider
       value={{
@@ -81,6 +98,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setModelChoice,
         refreshConversations,
         error,
+        setFirstMessage,
+        takeFirstMessage,
       }}
     >
       {children}

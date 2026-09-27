@@ -14,6 +14,7 @@ export type StreamEvent =
   | { event: "token"; data: { text: string } }
   | { event: "reply_end"; data: { message: Message } }
   | { event: "error"; data: { detail: string } }
+  | { event: "title"; data: { title: string } }
   | { event: "done"; data: Record<string, never> };
 
 export async function* streamMessage(

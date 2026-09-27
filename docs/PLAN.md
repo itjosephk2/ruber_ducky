@@ -98,6 +98,7 @@ Why this layout:
 | POST | `/conversations` | Create an empty conversation |
 | GET | `/conversations/{id}` | A conversation with its messages |
 | POST | `/conversations/{id}/messages` | Send `{content, models?}` (`models` picks a model per persona) and get an SSE stream back: `user_message`, `route`, then per reply `reply_start`, `token`..., `reply_end`, and finally `done` (or `error`) |
+| PATCH | `/conversations/{id}` | Rename: `{title}` (added in step 11) |
 | DELETE | `/conversations/{id}` | Delete a conversation (optional, cheap) |
 
 ## Step-by-step plan
@@ -127,7 +128,8 @@ Each step ends with a check you can run, so you always know it works before movi
    - *Done when:* a full conversation streams live and survives a page refresh.
 9. **Polish.** Add Markdown rendering (`react-markdown`), a Stop button (`AbortController`), auto-scroll, error messages, and a persona name and colour on each reply, `@mention` hints in the input, a model picker for each persona (remembered between visits), and the model's name on each reply.
 10. **README.** Add a simple architecture diagram, the decisions above, and setup steps. For a portfolio, the "why" is worth as much as the code.
+11. **Modern UI, chat titles and renaming** (added after the original plan). Replies without bubbles, a single composer card, and a home page that is just the message box (the chat is created when you send). After the first exchange the router model titles the chat (`titles.py`, a `title` SSE event); a failure keeps the first-message title. `PATCH /conversations/{id}` renames without bumping `updated_at`, and an auto-title only replaces its own placeholder, so a user's name always wins.
 
 ## Out of scope for this milestone
 
-Auth, LLM-generated titles, switching models from the UI, editing or regenerating messages, token and cost tracking, and deployment. The schema leaves room for all of them.
+Auth, editing or regenerating messages, token and cost tracking, and deployment. The schema leaves room for all of them.

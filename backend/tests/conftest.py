@@ -89,13 +89,16 @@ class FakeLLM:
     Replies are "<persona id> reply" in a few chunks unless a test sets `reply` (a string,
     or a function of the persona id). `fail_after` raises after that many chunks.
     `router_output` is what the router model "answers"; None makes the router fail.
+    `title_output` is the same for naming a chat; None makes titling fail.
     """
 
     reply: str | Callable[[str], str] | None = None
     fail_after: int | None = None
     router_output: str | None = None
+    title_output: str | None = None
     calls: list[tuple[list[dict], ModelSpec]] = field(default_factory=list)
     router_calls: int = 0
+    title_calls: list[list[dict]] = field(default_factory=list)
 
     async def stream_chat(self, messages, model: ModelSpec, **_kwargs) -> AsyncIterator[str]:
         self.calls.append((messages, model))
@@ -114,6 +117,12 @@ class FakeLLM:
             raise TimeoutError("router timed out")
         return self.router_output
 
+    async def complete_title(self, messages, model: ModelSpec, **_kwargs) -> str:
+        self.title_calls.append(messages)
+        if self.title_output is None:
+            raise TimeoutError("titling timed out")
+        return self.title_output
+
 
 def _persona_of(messages: list[dict]) -> str:
     # Each persona's system prompt starts "You are the <Name>".
@@ -127,6 +136,7 @@ def fake_llm(monkeypatch: pytest.MonkeyPatch) -> FakeLLM:
     # Patch the names where they're used (each module imported its own reference).
     monkeypatch.setattr("app.routers.conversations.stream_chat", fake.stream_chat)
     monkeypatch.setattr("app.routing.complete", fake.complete)
+    monkeypatch.setattr("app.titles.complete", fake.complete_title)
 
     # Every model counts as available, so tests don't depend on keys or Ollama.
     async def always_available(_spec: ModelSpec) -> None:

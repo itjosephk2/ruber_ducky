@@ -12,6 +12,7 @@ Built as a learning and portfolio project, with the reasoning behind each choice
 - **The personas see each other.** Each one sees the other's replies, so the Study Buddy can quiz you on what the Professor just explained.
 - **A model per persona.** Pick any model for each persona from the chat: a free local model (Ollama), Gemini (free tier), Claude or GPT (paid). Each reply records which model wrote it, so you can compare them side by side.
 - **Live streaming.** Replies appear as they're written, and a Stop button keeps whatever arrived so far.
+- **Chats name themselves.** After the first reply, the small router model gives the chat a short title. Rename any chat from the sidebar; a name you give is never overwritten.
 - **Saved locally.** Conversations live in a SQLite file on your machine.
 - **Free by default.** A local model, plus a mock mode that fakes replies for UI work.
 
@@ -38,6 +39,7 @@ What happens when you send a message:
 2. **Routing** decides who replies. An `@mention` always wins, because it's exact, instant and free. Otherwise a small model reads the recent chat and answers in JSON (`{"personas": [...], "reason": "..."}`). If that fails, it falls back to whoever spoke last.
 3. For each persona chosen, **prompting** rebuilds the conversation from that persona's point of view. Model APIs only know "user" and "assistant", so the persona's own replies become "assistant". The user's messages and the *other* persona's replies become "user" turns, labelled `[Professor]: …`.
 4. **llm.py** streams the reply from the model chosen for that persona. Each token is forwarded to the browser as an SSE event, and the finished reply is saved with its persona, model and routing reason.
+5. After a chat's first exchange, **titles.py** asks the router model for a short title and sends it as a `title` event, so the sidebar updates live. Until then (or if that fails) the chat is named after your first message.
 
 ## Design decisions
 
@@ -121,6 +123,7 @@ backend/
     routers/            HTTP endpoints (conversations + streaming, personas, models)
     personas/           the persona prompts, one Markdown file each
     routing.py          who replies: @mentions, router model, fallback
+    titles.py           names a chat after its first exchange
     prompting.py        a conversation as one persona sees it
     llm.py              the only module that calls LiteLLM
     model_catalog.toml  the models the app can use
@@ -129,7 +132,7 @@ backend/
   ollama/Modelfile      the local model's settings
   tests/
 frontend/src/
-  app/                  pages: home, and /c/[id] for a conversation
+  app/                  pages: home (a new chat starts from its message box), /c/[id] for a conversation
   components/           Sidebar, ChatView, MessageList, MessageInput, ModelPicker
   lib/                  api.ts (typed fetch), stream.ts (SSE reader), types.ts
 docs/                   PLAN.md (decisions, build steps), screenshot

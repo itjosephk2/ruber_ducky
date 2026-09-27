@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,7 +20,14 @@ from app.models import Conversation, Message, MessageStatus, Role, utcnow
 from app.personas import PERSONAS
 from app.prompting import build_messages
 from app.routing import Route, choose_route
-from app.schemas import ConversationDetail, ConversationSummary, MessageCreate, MessageOut
+from app.schemas import (
+    ConversationDetail,
+    ConversationSummary,
+    ConversationUpdate,
+    MessageCreate,
+    MessageOut,
+)
+from app.titles import generate_title
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 logger = logging.getLogger(__name__)
@@ -47,6 +54,20 @@ async def create_conversation(session: SessionDep) -> Conversation:
 @router.get("/{conversation_id}", response_model=ConversationDetail)
 async def get_conversation(conversation_id: str, session: SessionDep) -> Conversation:
     return await _get_with_messages(session, conversation_id)
+
+
+@router.patch("/{conversation_id}", response_model=ConversationSummary)
+async def rename_conversation(
+    conversation_id: str, body: ConversationUpdate, session: SessionDep
+) -> Conversation:
+    """Rename. Not counted as activity, so the chat keeps its place in the sidebar."""
+    conversation = await session.get(Conversation, conversation_id)
+    if conversation is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
+    await _set_title(session, conversation_id, body.title)
+    await session.commit()
+    await session.refresh(conversation)
+    return conversation
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -76,19 +97,22 @@ async def send_message(
     - per reply: `reply_start` {persona, model}, many `token` {text}, then `reply_end` {message}
     - `error` {detail} if a persona's model is unavailable, or the model call fails (any
       partial reply is saved as incomplete)
+    - `title` {title} after the first exchange, when the router model has named the chat
     - `done` when everything is finished
     """
     conversation = await _get_with_messages(session, conversation_id)
 
     user_message = Message(role=Role.USER, content=body.content)
     conversation.messages.append(user_message)
+    # The first message names the chat at once; a better title may follow (see titles.py).
+    placeholder_title = None
     if conversation.title is None:
-        conversation.title = _make_title(body.content)
+        placeholder_title = conversation.title = _make_title(body.content)
     conversation.updated_at = utcnow()
     await session.commit()
 
     return StreamingResponse(
-        _reply_stream(conversation.id, user_message, body.models),
+        _reply_stream(conversation.id, user_message, body.models, placeholder_title),
         media_type="text/event-stream",
         # Stop caches and proxies from holding the stream back.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -96,7 +120,10 @@ async def send_message(
 
 
 async def _reply_stream(
-    conversation_id: str, user_message: Message, chosen_models: dict[str, str]
+    conversation_id: str,
+    user_message: Message,
+    chosen_models: dict[str, str],
+    placeholder_title: str | None,  # set when this is the chat's first message
 ) -> AsyncIterator[str]:
     # Sent first, so the UI can show the saved message while the router is still thinking.
     yield _sse("user_message", MessageOut.model_validate(user_message).model_dump(mode="json"))
@@ -106,6 +133,7 @@ async def _reply_stream(
     async with SessionLocal() as session:
         history = await _load_history(session, conversation_id)
         route = await choose_route(history)
+        first_reply: str | None = None
         yield _sse(
             "route",
             {"personas": route.personas, "routed_by": route.routed_by, "reason": route.reason},
@@ -151,12 +179,22 @@ async def _reply_stream(
             reply = await _save_reply(
                 session, conversation_id, persona_id, model.id, route, parts, error is None
             )
+            if first_reply is None:
+                first_reply = reply.content
             yield _sse(
                 "reply_end", {"message": MessageOut.model_validate(reply).model_dump(mode="json")}
             )
             if error is not None:
                 yield _sse("error", {"detail": _describe_error(error)})
                 return  # don't start the next persona after a failure
+
+        # After the replies, so naming the chat never delays them.
+        if placeholder_title is not None and first_reply:
+            title = await generate_title(user_message.content, first_reply)
+            # Only replace our own placeholder: a name the user gave meanwhile wins.
+            if title and await _set_title(session, conversation_id, title, placeholder_title):
+                await session.commit()
+                yield _sse("title", {"title": title})
 
     yield _sse("done", {})
 
@@ -173,6 +211,26 @@ async def _get_with_messages(session: AsyncSession, conversation_id: str) -> Con
     if conversation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
     return conversation
+
+
+async def _set_title(
+    session: AsyncSession, conversation_id: str, title: str, only_if: str | None = None
+) -> bool:
+    """Set the title, leaving updated_at alone so the chat keeps its place in the sidebar.
+
+    With `only_if`, only while the title is still that. Returns whether a row changed.
+    """
+    statement = (
+        update(Conversation)
+        .where(Conversation.id == conversation_id)
+        # Setting updated_at to itself stops its onupdate from bumping it.
+        .values(title=title, updated_at=Conversation.updated_at)
+        .execution_options(synchronize_session="fetch")
+    )
+    if only_if is not None:
+        statement = statement.where(Conversation.title == only_if)
+    result = await session.execute(statement)
+    return result.rowcount > 0
 
 
 async def _load_history(session: AsyncSession, conversation_id: str) -> list[Message]:

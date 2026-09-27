@@ -51,6 +51,12 @@ export const api = {
   conversation: (id: string) => request<ConversationDetail>(`/conversations/${id}`),
   createConversation: () =>
     request<ConversationSummary>("/conversations", { method: "POST" }),
+  renameConversation: (id: string, title: string) =>
+    request<ConversationSummary>(`/conversations/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }),
   deleteConversation: (id: string) =>
     request<void>(`/conversations/${id}`, { method: "DELETE" }),
 };

@@ -126,7 +126,7 @@ async def test_stop_mid_stream_saves_what_arrived(client, fake_llm) -> None:
         session.add(user_message)
         await session.commit()
 
-    stream = _reply_stream(conversation_id, user_message, {})
+    stream = _reply_stream(conversation_id, user_message, {}, None)
     tokens = 0
     async for event in stream:
         tokens += event.startswith("event: token")
@@ -151,3 +151,44 @@ async def test_sidebar_orders_by_latest_activity(client, fake_llm) -> None:
 
     listed = (await client.get("/conversations")).json()
     assert [c["id"] for c in listed] == [older, newer]
+
+
+async def test_first_exchange_names_the_chat(client, fake_llm) -> None:
+    fake_llm.title_output = '{"title": "  \\"Pointers in C.\\" "}'
+    conversation_id = await new_conversation(client)
+    events = await send(client, conversation_id, "@prof What is a pointer?")
+
+    assert [name for name, _ in events][-2:] == ["title", "done"]
+    assert events_named(events, "title") == [{"title": "Pointers in C"}]  # tidied up
+    [prompt] = fake_llm.title_calls
+    assert "What is a pointer?" in prompt[-1]["content"]
+    assert "professor reply" in prompt[-1]["content"]
+    detail = (await client.get(f"/conversations/{conversation_id}")).json()
+    assert detail["title"] == "Pointers in C"
+
+    # Only the first exchange is titled.
+    events = await send(client, conversation_id, "@prof and arrays?")
+    assert events_named(events, "title") == []
+    assert len(fake_llm.title_calls) == 1
+
+
+async def test_a_name_the_user_gave_is_never_replaced(client, fake_llm) -> None:
+    fake_llm.title_output = '{"title": "Something else"}'
+    conversation_id = await new_conversation(client)
+    await client.patch(f"/conversations/{conversation_id}", json={"title": "My C notes"})
+    events = await send(client, conversation_id, "@prof What is a pointer?")
+
+    assert events_named(events, "title") == []
+    assert fake_llm.title_calls == []
+    detail = (await client.get(f"/conversations/{conversation_id}")).json()
+    assert detail["title"] == "My C notes"
+
+
+async def test_unusable_title_keeps_the_placeholder(client, fake_llm) -> None:
+    fake_llm.title_output = "Sure! Here's a title: Pointers"  # not JSON
+    conversation_id = await new_conversation(client)
+    events = await send(client, conversation_id, "@prof What is a pointer?")
+
+    assert events_named(events, "title") == []
+    detail = (await client.get(f"/conversations/{conversation_id}")).json()
+    assert detail["title"] == "What is a pointer?"
