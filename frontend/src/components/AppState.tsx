@@ -14,17 +14,26 @@ import {
 } from "react";
 
 import { api, ApiError } from "@/lib/api";
-import type { ConversationSummary, Model, ModelChoices, Persona } from "@/lib/types";
+import type {
+  ConversationSummary,
+  Model,
+  ModelChoices,
+  Persona,
+  SubjectSummary,
+} from "@/lib/types";
 
 const MODEL_CHOICES_KEY = "rubber-duck:model-choices";
 
 interface AppState {
   conversations: ConversationSummary[];
+  subjects: SubjectSummary[]; // the sidebar tree: subjects with their modules
   personas: Persona[];
   models: Model[];
   modelChoices: ModelChoices; // persona id -> model id
   setModelChoice: (personaId: string, modelId: string) => void;
   refreshConversations: () => Promise<void>;
+  // Reload subjects and chats together, after anything that changes the sidebar tree.
+  refreshSidebar: () => Promise<void>;
   error: string | null; // e.g. the backend isn't running
   // The home page creates a chat from your first message, then hands that message to the
   // chat's page to send. take returns it once (then forgets it), so it's never sent twice.
@@ -36,6 +45,7 @@ const AppStateContext = createContext<AppState | null>(null);
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [models, setModels] = useState<Model[]>([]);
   const [modelChoices, setModelChoices] = useState<ModelChoices>({});
@@ -51,13 +61,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshSidebar = useCallback(async () => {
+    try {
+      const [loadedSubjects, loadedConversations] = await Promise.all([
+        api.subjects(),
+        api.conversations(),
+      ]);
+      setSubjects(loadedSubjects);
+      setConversations(loadedConversations);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  }, []);
+
   useEffect(() => {
     // Load everything once on start-up. The model list says which models are usable
     // right now, so it's fetched fresh rather than cached.
     let cancelled = false;
-    Promise.all([api.personas(), api.models(), api.conversations()])
-      .then(([loadedPersonas, loadedModels, loadedConversations]) => {
+    Promise.all([api.personas(), api.models(), api.conversations(), api.subjects()])
+      .then(([loadedPersonas, loadedModels, loadedConversations, loadedSubjects]) => {
         if (cancelled) return;
+        setSubjects(loadedSubjects);
         setPersonas(loadedPersonas);
         setModels(loadedModels);
         setModelChoices(withDefaults(loadSavedChoices(), loadedPersonas, loadedModels));
@@ -92,11 +117,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     <AppStateContext.Provider
       value={{
         conversations,
+        subjects,
         personas,
         models,
         modelChoices,
         setModelChoice,
         refreshConversations,
+        refreshSidebar,
         error,
         setFirstMessage,
         takeFirstMessage,

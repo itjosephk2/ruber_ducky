@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/api";
@@ -117,6 +118,7 @@ export function ChatView({ conversation }: { conversation: ConversationDetail })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <Breadcrumb conversationId={conversation.id} />
       <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-6 pt-10 pb-6">
           {messages.length === 0 && !pending ? (
@@ -149,6 +151,33 @@ export function ChatView({ conversation }: { conversation: ConversationDetail })
         </div>
       </div>
     </div>
+  );
+}
+
+// Where the chat lives, e.g. "Physics › Cosmology", linking to each page. Read from the
+// sidebar's data, so it follows the chat when it's moved.
+function Breadcrumb({ conversationId }: { conversationId: string }) {
+  const { conversations, subjects } = useAppState();
+  const chat = conversations.find((c) => c.id === conversationId);
+  const subject = subjects.find((s) => s.id === chat?.subject_id);
+  if (!subject) return null;
+  const studyModule = subject.modules.find((m) => m.id === chat?.module_id);
+
+  const link = "hover:text-zinc-900 dark:hover:text-zinc-100";
+  return (
+    <nav aria-label="Breadcrumb" className="mx-auto w-full max-w-3xl px-6 pt-4 text-sm text-zinc-500">
+      <Link href={`/s/${subject.id}`} className={link}>
+        {subject.name}
+      </Link>
+      {studyModule && (
+        <>
+          <span className="mx-1.5 text-zinc-300 dark:text-zinc-600">›</span>
+          <Link href={`/m/${studyModule.id}`} className={link}>
+            {studyModule.name}
+          </Link>
+        </>
+      )}
+    </nav>
   );
 }
 

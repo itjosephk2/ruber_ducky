@@ -13,11 +13,13 @@ export function MessageInput({
   onStop,
   sending,
   autoFocus = false,
+  placeholder = "Ask something…",
 }: {
   onSend: (content: string) => void;
   onStop?: () => void; // without it, Send just stays disabled while sending
   sending: boolean; // a reply is streaming: show Stop instead of Send
   autoFocus?: boolean;
+  placeholder?: string;
 }) {
   const [text, setText] = useState("");
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -63,7 +65,7 @@ export function MessageInput({
         onKeyDown={onKeyDown}
         rows={1}
         autoFocus={autoFocus}
-        placeholder="Ask something…"
+        placeholder={placeholder}
         className="block max-h-48 min-h-12 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 [field-sizing:content] placeholder:text-zinc-400 focus:outline-none"
       />
       <div className="flex items-center gap-1.5 px-2.5 pb-2.5">

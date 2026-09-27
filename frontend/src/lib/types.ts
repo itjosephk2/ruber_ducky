@@ -23,6 +23,9 @@ export interface Model {
 export interface ConversationSummary {
   id: string;
   title: string | null;
+  // Both null: a loose chat. Subject only: a subject-level chat. Both: a module chat.
+  subject_id: string | null;
+  module_id: string | null;
   created_at: string; // ISO 8601, UTC
   updated_at: string;
 }
@@ -41,6 +44,70 @@ export interface Message {
 
 export interface ConversationDetail extends ConversationSummary {
   messages: Message[];
+}
+
+// --- Subjects and modules -------------------------------------------------------------
+
+// Where a chat lives. A module alone is enough when creating: the backend fills in its subject.
+export interface Place {
+  subject_id?: string | null;
+  module_id?: string | null;
+}
+
+// Everything nested inside a subject or module: what deleting it would delete.
+export interface Contains {
+  modules: number;
+  chats: number;
+}
+
+export interface ModuleSummary {
+  id: string;
+  subject_id: string;
+  name: string;
+  position: number;
+}
+
+export interface SubjectSummary {
+  id: string;
+  name: string;
+  modules: ModuleSummary[]; // in order
+}
+
+export interface SubjectDetail {
+  id: string;
+  name: string;
+  brief: string;
+  modules: ModuleSummary[];
+  conversations: ConversationSummary[]; // subject-level chats only, newest first
+  contains: Contains;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SyllabusTopic {
+  id: string;
+  position: number;
+  title: string;
+  outcomes: string | null;
+}
+
+export interface SyllabusTopicInput {
+  title: string;
+  outcomes: string | null;
+}
+
+export interface ModuleDetail {
+  id: string;
+  subject_id: string;
+  subject_name: string;
+  name: string;
+  brief: string;
+  position: number;
+  syllabus: SyllabusTopic[];
+  conversations: ConversationSummary[]; // newest first
+  contains: Contains;
+  created_at: string;
+  updated_at: string;
 }
 
 // Persona id -> model id, sent with each message.

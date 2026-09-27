@@ -1,35 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-
 import { useAppState } from "@/components/AppState";
-import { MessageInput } from "@/components/MessageInput";
-import { ModelPicker } from "@/components/ModelPicker";
-import { api, ApiError } from "@/lib/api";
+import { StartChat } from "@/components/StartChat";
 import { personaStyle } from "@/lib/personas";
 
-// A new chat: just the message box. Sending creates the conversation, then its page
-// sends the message (see takeFirstMessage in AppState).
+// A new loose chat: just the message box (see StartChat).
 export default function Home() {
-  const { personas, refreshConversations, setFirstMessage } = useAppState();
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function start(content: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      const conversation = await api.createConversation();
-      setFirstMessage(conversation.id, content);
-      await refreshConversations();
-      router.push(`/c/${conversation.id}`);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-      setBusy(false);
-    }
-  }
+  const { personas } = useAppState();
 
   return (
     // Two equal flex-1 halves around the message box and model picker keep them centred.
@@ -51,18 +28,7 @@ export default function Home() {
         </p>
       </div>
 
-      <div className="space-y-2">
-        {error && (
-          <p
-            role="alert"
-            className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/60 dark:text-red-300"
-          >
-            {error}
-          </p>
-        )}
-        <MessageInput onSend={start} sending={busy} autoFocus />
-        <ModelPicker disabled={busy} />
-      </div>
+      <StartChat autoFocus />
 
       <div className="flex-1 pt-10">
         <ul className="grid gap-3 sm:grid-cols-2">
