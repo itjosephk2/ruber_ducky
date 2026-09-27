@@ -84,7 +84,7 @@ async def test_rename_keeps_the_sidebar_order(client) -> None:
     assert [c["id"] for c in listed] == [newer["id"], older["id"]]
 
 
-@pytest.mark.parametrize("body", [{"title": ""}, {"title": "   "}, {"title": "x" * 201}, {}])
+@pytest.mark.parametrize("body", [{"title": ""}, {"title": "   "}, {"title": "x" * 201}])
 async def test_bad_renames_are_422(client, body) -> None:
     conversation = (await client.post("/conversations")).json()
     response = await client.patch(f"/conversations/{conversation['id']}", json=body)

@@ -21,12 +21,14 @@ from app.personas import PERSONAS
 from app.prompting import build_messages
 from app.routing import Route, choose_route
 from app.schemas import (
+    ConversationCreate,
     ConversationDetail,
     ConversationSummary,
     ConversationUpdate,
     MessageCreate,
     MessageOut,
 )
+from app.study.placement import resolve_place
 from app.titles import generate_title
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -43,9 +45,14 @@ async def list_conversations(session: SessionDep) -> list[Conversation]:
 
 
 @router.post("", response_model=ConversationSummary, status_code=status.HTTP_201_CREATED)
-async def create_conversation(session: SessionDep) -> Conversation:
-    """An empty conversation. Both personas take part; @mentions pick who replies."""
-    conversation = Conversation()
+async def create_conversation(
+    session: SessionDep, body: ConversationCreate | None = None
+) -> Conversation:
+    """An empty conversation: loose, or in a subject or module. Both personas take part;
+    @mentions pick who replies."""
+    body = body or ConversationCreate()
+    subject_id, module_id = await resolve_place(session, body.subject_id, body.module_id)
+    conversation = Conversation(subject_id=subject_id, module_id=module_id)
     session.add(conversation)
     await session.commit()
     return conversation
@@ -57,14 +64,23 @@ async def get_conversation(conversation_id: str, session: SessionDep) -> Convers
 
 
 @router.patch("/{conversation_id}", response_model=ConversationSummary)
-async def rename_conversation(
+async def update_conversation(
     conversation_id: str, body: ConversationUpdate, session: SessionDep
 ) -> Conversation:
-    """Rename. Not counted as activity, so the chat keeps its place in the sidebar."""
+    """Rename and/or move. Neither counts as activity, so the chat keeps its place in
+    the sidebar's recent list."""
     conversation = await session.get(Conversation, conversation_id)
     if conversation is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
-    await _set_title(session, conversation_id, body.title)
+    values: dict[str, str | None] = {}
+    if body.title is not None:
+        values["title"] = body.title
+    if body.moves:
+        values["subject_id"], values["module_id"] = await resolve_place(
+            session, body.subject_id, body.module_id
+        )
+    if values:
+        await _update_quietly(session, conversation_id, values)
     await session.commit()
     await session.refresh(conversation)
     return conversation
@@ -192,7 +208,10 @@ async def _reply_stream(
         if placeholder_title is not None and first_reply:
             title = await generate_title(user_message.content, first_reply)
             # Only replace our own placeholder: a name the user gave meanwhile wins.
-            if title and await _set_title(session, conversation_id, title, placeholder_title):
+            changed = title and await _update_quietly(
+                session, conversation_id, {"title": title}, only_if_title=placeholder_title
+            )
+            if changed:
                 await session.commit()
                 yield _sse("title", {"title": title})
 
@@ -213,22 +232,25 @@ async def _get_with_messages(session: AsyncSession, conversation_id: str) -> Con
     return conversation
 
 
-async def _set_title(
-    session: AsyncSession, conversation_id: str, title: str, only_if: str | None = None
+async def _update_quietly(
+    session: AsyncSession,
+    conversation_id: str,
+    values: dict[str, str | None],
+    only_if_title: str | None = None,
 ) -> bool:
-    """Set the title, leaving updated_at alone so the chat keeps its place in the sidebar.
+    """Update columns, leaving updated_at alone so the chat keeps its place in the sidebar.
 
-    With `only_if`, only while the title is still that. Returns whether a row changed.
+    With `only_if_title`, only while the title is still that. Returns whether a row changed.
     """
     statement = (
         update(Conversation)
         .where(Conversation.id == conversation_id)
         # Setting updated_at to itself stops its onupdate from bumping it.
-        .values(title=title, updated_at=Conversation.updated_at)
+        .values(**values, updated_at=Conversation.updated_at)
         .execution_options(synchronize_session="fetch")
     )
-    if only_if is not None:
-        statement = statement.where(Conversation.title == only_if)
+    if only_if_title is not None:
+        statement = statement.where(Conversation.title == only_if_title)
     result = await session.execute(statement)
     return result.rowcount > 0
 

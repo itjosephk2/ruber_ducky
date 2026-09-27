@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import conversations, models, personas
+from app.routers import conversations, models, modules, personas, subjects
 
 settings = get_settings()
 
@@ -20,6 +20,8 @@ app.add_middleware(
 app.include_router(personas.router)
 app.include_router(conversations.router)
 app.include_router(models.router)
+app.include_router(subjects.router)
+app.include_router(modules.router)
 
 
 @app.get("/health")

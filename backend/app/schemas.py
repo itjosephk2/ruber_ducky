@@ -7,11 +7,15 @@ the API. The frontend's lib/types.ts mirrors these.
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.model_catalog import MODELS, Cost
 from app.models import MessageStatus, Role, RoutedBy
 from app.personas import PERSONAS
+
+# Trimmed first, so a name of only spaces is rejected (422).
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Brief = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 
 
 class PersonaOut(BaseModel):
@@ -41,14 +45,151 @@ class ConversationSummary(BaseModel):
 
     id: str
     title: str | None
+    # Where the chat lives: both null for a loose chat, subject only for a subject-level
+    # chat, both for a module chat.
+    subject_id: str | None
+    module_id: str | None
     created_at: datetime
     updated_at: datetime
 
 
-class ConversationUpdate(BaseModel):
-    """A rename. Whitespace is trimmed, so a blank title is rejected (422)."""
+class ConversationCreate(BaseModel):
+    """Where to start a chat. Nothing: a loose chat. A module alone is enough; its
+    subject is filled in."""
 
+    subject_id: str | None = None
+    module_id: str | None = None
+
+
+class ConversationUpdate(BaseModel):
+    """Rename and/or move a chat. Only the fields sent are changed.
+
+    To move, send subject_id and/or module_id; one left out counts as null.
+    {"module_id": m} moves into module m (its subject is filled in), {"subject_id": s}
+    to subject s's general chats, and {"subject_id": null} makes it a loose chat.
+    Whitespace in a title is trimmed, so a blank one is a 422.
+    """
+
+    title: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+        | None
+    ) = None
+    subject_id: str | None = None
+    module_id: str | None = None
+
+    @property
+    def moves(self) -> bool:
+        return bool({"subject_id", "module_id"} & self.model_fields_set)
+
+
+# --- Subjects and modules ------------------------------------------------------------
+
+
+class Contains(BaseModel):
+    """Everything nested inside a subject or module: what deleting it would delete."""
+
+    modules: int
+    chats: int
+
+
+class ModuleSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    subject_id: str
+    name: str
+    position: int
+
+
+class SubjectSummary(BaseModel):
+    """One subject in the sidebar tree, with its modules in order."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    modules: list[ModuleSummary]
+
+
+class SubjectCreate(BaseModel):
+    name: Name
+    brief: Brief = ""
+
+
+class SubjectUpdate(BaseModel):
+    """Only the fields sent are changed."""
+
+    name: Name | None = None
+    brief: Brief | None = None
+
+
+class SubjectDetail(BaseModel):
+    """A subject's page: its brief, modules, general chats, and what's inside it."""
+
+    id: str
+    name: str
+    brief: str
+    modules: list[ModuleSummary]
+    conversations: list[ConversationSummary]  # subject-level chats only, newest first
+    contains: Contains
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModuleCreate(BaseModel):
+    subject_id: str
+    name: Name
+    brief: Brief = ""
+
+
+class ModuleUpdate(BaseModel):
+    """Only the fields sent are changed. `position` moves the module within its
+    subject (0 = first); the others shift to make room."""
+
+    name: Name | None = None
+    brief: Brief | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
+class SyllabusTopicIn(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    outcomes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = (
+        None
+    )
+
+    @field_validator("outcomes")
+    @classmethod
+    def blank_is_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class SyllabusTopicOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    position: int
+    title: str
+    outcomes: str | None
+
+
+class ModuleDetail(BaseModel):
+    """A module's page: its brief, syllabus, chats, and what's inside it."""
+
+    id: str
+    subject_id: str
+    subject_name: str  # for the breadcrumb
+    name: str
+    brief: str
+    position: int
+    syllabus: list[SyllabusTopicOut]
+    conversations: list[ConversationSummary]  # newest first
+    contains: Contains
+    created_at: datetime
+    updated_at: datetime
+
+
+# Plenty for a real module; a bound keeps one request from writing thousands of rows.
+MAX_SYLLABUS_TOPICS = 100
 
 
 class MessageOut(BaseModel):
