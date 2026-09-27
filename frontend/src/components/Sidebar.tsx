@@ -5,8 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { api, errorMessage } from "@/lib/api";
-import type { ConversationSummary, ModuleSummary, SubjectSummary } from "@/lib/types";
+import type { ConversationSummary, ModuleSummary, Place, SubjectSummary } from "@/lib/types";
 import { useAppState } from "./AppState";
+import { ChatDragProvider, DROP_HIGHLIGHT, useDraggableChat, useDropZone } from "./ChatDrag";
 import { PencilIcon } from "./Editable";
 import { InlineInput } from "./InlineInput";
 import { MoveDialog } from "./MoveDialog";
@@ -25,6 +26,17 @@ export function Sidebar() {
   const active = activeIds(pathname, conversations, subjects);
   const isOpen = (id: string) => toggled[id] ?? active.has(id);
   const toggle = (id: string) => setToggled((t) => ({ ...t, [id]: !isOpen(id) }));
+  const open = (id: string) => setToggled((t) => ({ ...t, [id]: true }));
+
+  // A chat dropped on a subject, module or the loose list (see ChatDrag).
+  async function moveChat(chat: ConversationSummary, place: Place) {
+    try {
+      await api.moveConversation(chat.id, place);
+      await refreshSidebar();
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
+  }
 
   async function addSubject(name: string | null) {
     setAddingSubject(false);
@@ -67,6 +79,7 @@ export function Sidebar() {
         </p>
       )}
 
+      <ChatDragProvider onMove={moveChat}>
       <nav className="flex-1 space-y-4 overflow-y-auto px-2 pb-4" aria-label="Subjects and chats">
         <section>
           <div className="flex items-center justify-between px-2 pt-2 pb-1.5">
@@ -99,6 +112,7 @@ export function Sidebar() {
                 pathname={pathname}
                 isOpen={isOpen}
                 toggle={toggle}
+                open={open}
                 chatsIn={chatsIn}
                 onError={setActionError}
               />
@@ -106,19 +120,38 @@ export function Sidebar() {
           </ul>
         </section>
 
-        <section>
-          <div className="px-2 pt-2 pb-1.5">
-            <Heading>Chats</Heading>
-          </div>
-          {loose.length === 0 && !error && <p className="px-2 text-xs text-zinc-500">No loose chats.</p>}
-          <ul className="space-y-0.5">
-            {loose.map((c) => (
-              <ChatRow key={c.id} chat={c} onError={setActionError} />
-            ))}
-          </ul>
-        </section>
+        <LooseChats chats={loose} showEmpty={!error} onError={setActionError} />
       </nav>
+      </ChatDragProvider>
     </aside>
+  );
+}
+
+// Loose chats; dropping a chat here takes it out of its subject.
+function LooseChats({
+  chats,
+  showEmpty,
+  onError,
+}: {
+  chats: ConversationSummary[];
+  showEmpty: boolean;
+  onError: (message: string) => void;
+}) {
+  const drop = useDropZone("loose", {});
+  return (
+    <section {...drop.props} className={`min-h-16 pb-1 ${drop.isOver ? DROP_HIGHLIGHT : ""}`}>
+      <div className="px-2 pt-2 pb-1.5">
+        <Heading>Chats</Heading>
+      </div>
+      {chats.length === 0 && showEmpty && (
+        <p className="px-2 text-xs text-zinc-500">No loose chats. Drop one here to take it out of a subject.</p>
+      )}
+      <ul className="space-y-0.5">
+        {chats.map((c) => (
+          <ChatRow key={c.id} chat={c} onError={onError} />
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -147,6 +180,7 @@ function SubjectItem({
   pathname,
   isOpen,
   toggle,
+  open: openItem,
   chatsIn,
   onError,
 }: {
@@ -154,13 +188,16 @@ function SubjectItem({
   pathname: string;
   isOpen: (id: string) => boolean;
   toggle: (id: string) => void;
+  open: (id: string) => void;
   chatsIn: (subjectId: string, moduleId: string | null) => ConversationSummary[];
   onError: (message: string) => void;
 }) {
   const general = chatsIn(subject.id, null);
   const open = isOpen(subject.id);
+  // Dropped here: one of the subject's general chats. Modules inside are their own zones.
+  const drop = useDropZone(subject.id, { subject_id: subject.id }, () => openItem(subject.id));
   return (
-    <li>
+    <li {...drop.props} className={drop.isOver ? DROP_HIGHLIGHT : ""}>
       <TreeRow
         href={`/s/${subject.id}`}
         label={subject.name}
@@ -172,7 +209,7 @@ function SubjectItem({
       {open && (
         <ul className="ml-3 space-y-0.5 border-l border-zinc-200 pl-1.5 dark:border-zinc-800">
           {subject.modules.map((m) => (
-            <ModuleItem key={m.id} module={m} pathname={pathname} isOpen={isOpen} toggle={toggle} chats={chatsIn(subject.id, m.id)} onError={onError} />
+            <ModuleItem key={m.id} module={m} pathname={pathname} isOpen={isOpen} toggle={toggle} open={openItem} chats={chatsIn(subject.id, m.id)} onError={onError} />
           ))}
           {general.map((c) => (
             <ChatRow key={c.id} chat={c} onError={onError} />
@@ -191,6 +228,7 @@ function ModuleItem({
   pathname,
   isOpen,
   toggle,
+  open: openItem,
   chats,
   onError,
 }: {
@@ -198,12 +236,18 @@ function ModuleItem({
   pathname: string;
   isOpen: (id: string) => boolean;
   toggle: (id: string) => void;
+  open: (id: string) => void;
   chats: ConversationSummary[];
   onError: (message: string) => void;
 }) {
   const open = isOpen(module.id);
+  const drop = useDropZone(
+    module.id,
+    { subject_id: module.subject_id, module_id: module.id },
+    () => openItem(module.id),
+  );
   return (
-    <li>
+    <li {...drop.props} className={drop.isOver ? DROP_HIGHLIGHT : ""}>
       <TreeRow
         href={`/m/${module.id}`}
         label={module.name}
@@ -276,6 +320,7 @@ function ChatRow({ chat, onError }: { chat: ConversationSummary; onError: (messa
   const [moving, setMoving] = useState(false);
   const title = chat.title ?? "New conversation";
   const active = pathname === `/c/${chat.id}`;
+  const draggable = useDraggableChat(chat);
 
   async function rename(value: string | null) {
     setRenaming(false);
@@ -313,6 +358,8 @@ function ChatRow({ chat, onError }: { chat: ConversationSummary; onError: (messa
       <Link
         href={`/c/${chat.id}`}
         aria-current={active ? "page" : undefined}
+        {...draggable}
+        title={title}
         onDoubleClick={(e) => {
           e.preventDefault();
           setRenaming(true);
