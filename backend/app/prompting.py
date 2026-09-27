@@ -25,11 +25,18 @@ def _group_note(persona: Persona) -> str:
     )
 
 
-def build_messages(persona: Persona, history: list[Message]) -> list[ChatMessage]:
-    """System prompt first, then the history (oldest first) from `persona`'s view."""
-    messages: list[ChatMessage] = [
-        {"role": "system", "content": f"{persona.system_prompt}\n\n{_group_note(persona)}"}
-    ]
+def build_messages(
+    persona: Persona, history: list[Message], study_context: str | None = None
+) -> list[ChatMessage]:
+    """System prompt first, then the history (oldest first) from `persona`'s view.
+
+    `study_context` is where the chat lives (subject, module, syllabus), from
+    app.study.context.render_for_tutors; None for a loose chat.
+    """
+    system = f"{persona.system_prompt}\n\n{_group_note(persona)}"
+    if study_context:
+        system += f"\n\n{study_context}"
+    messages: list[ChatMessage] = [{"role": "system", "content": system}]
     for message in history:
         if not message.content:
             continue  # e.g. a reply stopped before any text arrived

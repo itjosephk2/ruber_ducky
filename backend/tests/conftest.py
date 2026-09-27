@@ -99,6 +99,7 @@ class FakeLLM:
     title_output: str | None = None
     calls: list[tuple[list[dict], ModelSpec]] = field(default_factory=list)
     router_calls: int = 0
+    router_prompts: list[list[dict]] = field(default_factory=list)
     title_calls: list[list[dict]] = field(default_factory=list)
 
     async def stream_chat(self, messages, model: ModelSpec, **_kwargs) -> AsyncIterator[str]:
@@ -114,6 +115,7 @@ class FakeLLM:
 
     async def complete(self, messages, model: ModelSpec, **_kwargs) -> str:
         self.router_calls += 1
+        self.router_prompts.append(messages)
         if self.router_output is None:
             raise TimeoutError("router timed out")
         return self.router_output

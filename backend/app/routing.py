@@ -50,8 +50,12 @@ def parse_mentions(content: str) -> list[str]:
     return found
 
 
-async def choose_route(history: list[Message]) -> Route:
-    """Pick who replies to the last message in `history` (the user's new message)."""
+async def choose_route(history: list[Message], study_context: str | None = None) -> Route:
+    """Pick who replies to the last message in `history` (the user's new message).
+
+    `study_context` says where the chat lives (app.study.context.render_for_router), so
+    e.g. "quiz me" in an exam-prep module routes sensibly. None for a loose chat.
+    """
     new_message = history[-1]
     last_persona = next((m.persona for m in reversed(history) if m.persona), None)
 
@@ -63,7 +67,7 @@ async def choose_route(history: list[Message]) -> Route:
     if settings.router_model and not settings.mock_llm:
         try:
             raw = await complete(
-                _router_prompt(history, last_persona),
+                _router_prompt(history, last_persona, study_context),
                 get_model(settings.router_model),
                 max_tokens=100,
                 # Generous for local models, which may need a few seconds to load.
@@ -108,7 +112,9 @@ def parse_router_output(raw: str) -> tuple[list[str], str]:
     return unique, reason[:200]
 
 
-def _router_prompt(history: list[Message], last_persona: str | None) -> list[ChatMessage]:
+def _router_prompt(
+    history: list[Message], last_persona: str | None, study_context: str | None = None
+) -> list[ChatMessage]:
     persona_lines = "\n".join(
         f'- "{p.id}" ({p.name}): {p.description} Pick for: {p.route_when}.'
         for p in PERSONAS.values()
@@ -137,7 +143,8 @@ Answer with JSON only, no other text:
 
     last = PERSONAS[last_persona].name if last_persona in PERSONAS else "nobody yet"
     user = (
-        "Recent chat:\n"
+        (f"Where this chat is:\n{study_context}\n\n" if study_context else "")
+        + "Recent chat:\n"
         + ("\n".join(context) or "(this is the first message)")
         + f"\n\nLast to reply: {last}"
         + f"\n\nNew message from the user:\n{history[-1].content[:1000]}"

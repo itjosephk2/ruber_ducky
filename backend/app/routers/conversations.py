@@ -28,6 +28,7 @@ from app.schemas import (
     MessageCreate,
     MessageOut,
 )
+from app.study.context import load_study_context, render_for_router, render_for_tutors
 from app.study.placement import resolve_place
 from app.titles import generate_title
 
@@ -148,7 +149,9 @@ async def _reply_stream(
     # be closed, so the stream opens a session of its own.
     async with SessionLocal() as session:
         history = await _load_history(session, conversation_id)
-        route = await choose_route(history)
+        # Read once per message, so an edited brief or syllabus applies from the next one.
+        study = await load_study_context(session, conversation_id)
+        route = await choose_route(history, render_for_router(study))
         first_reply: str | None = None
         yield _sse(
             "route",
@@ -174,7 +177,7 @@ async def _reply_stream(
             try:
                 # aclosing: if we stop early, the model stream is closed at once, which ends
                 # the provider request (and its token cost) instead of leaving it running.
-                messages = build_messages(persona, history)
+                messages = build_messages(persona, history, render_for_tutors(study))
                 async with aclosing(stream_chat(messages, model)) as tokens:
                     async for text in tokens:
                         parts.append(text)
