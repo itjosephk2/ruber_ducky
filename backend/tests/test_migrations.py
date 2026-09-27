@@ -66,3 +66,23 @@ def test_persona_moves_from_conversation_to_its_replies_and_back(db_file: Path) 
 
     migrate(db_file, BEFORE_MULTI_PERSONA, down=True)
     assert query(db_file, "SELECT persona FROM conversations") == [("study_buddy",)]
+
+
+BEFORE_SUBJECTS = "a0fc78d5cb14"  # model per message; chats not yet in subjects
+
+
+def test_existing_chats_become_loose_chats(db_file: Path) -> None:
+    migrate(db_file, BEFORE_SUBJECTS)
+    with sqlite3.connect(db_file) as connection:
+        connection.execute(
+            "INSERT INTO conversations VALUES "
+            "('c1', 'Pointers', '2026-09-26 10:00:00', '2026-09-26 10:00:00')"
+        )
+
+    migrate(db_file, "head")
+    assert query(db_file, "SELECT id, title, subject_id, module_id FROM conversations") == [
+        ("c1", "Pointers", None, None)
+    ]
+
+    migrate(db_file, BEFORE_SUBJECTS, down=True)
+    assert query(db_file, "SELECT id, title FROM conversations") == [("c1", "Pointers")]

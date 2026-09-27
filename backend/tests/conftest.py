@@ -38,7 +38,7 @@ from sqlalchemy import delete  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 from app.model_catalog import ModelSpec  # noqa: E402
-from app.models import Conversation  # noqa: E402
+from app.models import Conversation, Subject  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -68,14 +68,15 @@ def anyio_backend() -> str:
 async def client(anyio_backend: str) -> AsyncIterator[httpx.AsyncClient]:
     """An HTTP client that calls the app directly (no server, no network).
 
-    Afterwards the tables are emptied (messages go too, via ON DELETE CASCADE), so every
-    test that uses the database starts from nothing.
+    Afterwards the tables are emptied (modules, syllabuses and messages go too, via
+    ON DELETE CASCADE), so every test that uses the database starts from nothing.
     """
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
     async with SessionLocal() as session:
         await session.execute(delete(Conversation))
+        await session.execute(delete(Subject))
         await session.commit()
 
 

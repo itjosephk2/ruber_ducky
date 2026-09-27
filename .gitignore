@@ -11,6 +11,7 @@ __pycache__/
 # SQLite database (local data, not source)
 *.db
 *.db-journal
+*.db.*
 
 # Node / Next.js
 node_modules/

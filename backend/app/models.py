@@ -2,7 +2,17 @@ import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, Enum, ForeignKey, Index, String, Text
+from sqlalchemy import (
+    CheckConstraint,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, UTCDateTime
@@ -48,10 +58,105 @@ def _str_enum(enum_cls: type[StrEnum]) -> Enum:
     )
 
 
-class Conversation(Base):
-    __tablename__ = "conversations"
+# --- Subjects and modules (milestone 2, see docs/PLAN-2.md) ------------------------------
+# A subject (e.g. "Computer Science") holds modules (e.g. "Systems Programming in C"), and
+# each module has a syllabus. Deleting either deletes everything inside it: the database
+# cascades, and the UI warns first with exact counts.
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(100))
+    # Free text the tutors read: level, goals, deadlines, how you like to be taught.
+    brief: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow
+    )
+
+    modules: Mapped[list["Module"]] = relationship(
+        back_populates="subject",
+        cascade="all, delete-orphan",
+        passive_deletes=True,  # the database's ON DELETE CASCADE does the work
+        order_by="Module.position",
+    )
+
+
+class Module(Base):
+    __tablename__ = "modules"
+    __table_args__ = (
+        # Lets conversations point at (module, subject) as a pair, so a chat's module
+        # always belongs to its subject (see Conversation).
+        UniqueConstraint("id", "subject_id", name="uq_modules_id_subject_id"),
+        Index("ix_modules_subject_id_position", "subject_id", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    brief: Mapped[str] = mapped_column(Text, default="")
+    # Order within the subject, as shown in the sidebar.
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, onupdate=utcnow
+    )
+
+    subject: Mapped[Subject] = relationship(back_populates="modules")
+    syllabus: Mapped[list["SyllabusTopic"]] = relationship(
+        back_populates="module",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="SyllabusTopic.position",
+    )
+
+
+class SyllabusTopic(Base):
+    """One topic of a module's syllabus. Rows, not free text, so they can be reordered
+    and, in milestone 3, carry progress."""
+
+    __tablename__ = "syllabus_topics"
+    __table_args__ = (Index("ix_syllabus_topics_module_id_position", "module_id", "position"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    module_id: Mapped[str] = mapped_column(ForeignKey("modules.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    # What you should be able to do after this topic, e.g. "trace a double pointer".
+    outcomes: Mapped[str | None] = mapped_column(Text)
+
+    module: Mapped[Module] = relationship(back_populates="syllabus")
+
+
+# --- Conversations and messages -------------------------------------------------------
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    __table_args__ = (
+        # A module chat names its module *and* that module's subject. As one foreign key
+        # the database rejects a mismatched pair, and deleting the module deletes the chat.
+        # (SQLite skips the check when module_id is null: a subject-level or loose chat.)
+        ForeignKeyConstraint(
+            ["module_id", "subject_id"],
+            ["modules.id", "modules.subject_id"],
+            ondelete="CASCADE",
+            name="fk_conversations_module_subject",
+        ),
+        CheckConstraint(
+            "module_id IS NULL OR subject_id IS NOT NULL", name="module_needs_subject"
+        ),
+        Index("ix_conversations_subject_id_module_id", "subject_id", "module_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    # Both null: a loose chat. Subject only: a subject-level chat. Both: a module chat.
+    subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("subjects.id", ondelete="CASCADE")
+    )
+    module_id: Mapped[str | None] = mapped_column(String(36))
     # Null until the first message arrives and a title is derived from it.
     title: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
